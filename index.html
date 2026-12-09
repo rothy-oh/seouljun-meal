@@ -1,0 +1,960 @@
+<!doctype html><html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="theme-color" content="#1d5fd1"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="식사 장부"><link rel="manifest" href="manifest.webmanifest"><link rel="apple-touch-icon" href="icon-192.png"><link rel="icon" href="icon-192.png">
+<title>식사 장부</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Noto+Sans+KR:wght@400;500;700&display=swap">
+<style>
+html { -webkit-text-size-adjust: 100%; padding-top: env(safe-area-inset-top, 0px); }
+body { margin: 0; }
+[hidden] { display: none !important; }
+/* Layout: 한 손으로 쓰는 모바일 화면. 아래 탭 3개(내 달력 / 식당 / 동료), 위에서 아래로 요약 → 상세. */
+:root {
+  --bg: #f3f5f7;
+  --surface: #ffffff;
+  --ink: #16202a;
+  --muted: #5b6875;
+  --line: #dce2e8;
+  --accent: #1d5fd1;
+  --accent-ink: #ffffff;
+  --accent-soft: #e6eefb;
+  --ok: #17794c;
+  --ok-bg: #dff3e8;
+  --miss: #c62f2f;
+  --miss-bg: #fde4e4;
+  --off: #e9ecf0;
+  --font: "Noto Sans KR", "Apple SD Gothic Neo", "Malgun Gothic", system-ui, sans-serif;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #12171c; --surface: #1b222a; --ink: #e8edf2; --muted: #98a5b2; --line: #2d3742;
+    --accent: #6ea4ff; --accent-ink: #0b1a33; --accent-soft: #1f2d46;
+    --ok: #55cc90; --ok-bg: #173527; --miss: #ff7777; --miss-bg: #432123; --off: #232b33;
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #12171c; --surface: #1b222a; --ink: #e8edf2; --muted: #98a5b2; --line: #2d3742;
+  --accent: #6ea4ff; --accent-ink: #0b1a33; --accent-soft: #1f2d46;
+  --ok: #55cc90; --ok-bg: #173527; --miss: #ff7777; --miss-bg: #432123; --off: #232b33;
+  color-scheme: dark;
+}
+* { box-sizing: border-box; }
+body {
+  background: var(--bg); color: var(--ink); font-family: var(--font); font-size: 15px; line-height: 1.5;
+  padding-block: 12px 96px;
+  padding-left: max(16px, env(safe-area-inset-left, 0px));
+  padding-right: max(16px, env(safe-area-inset-right, 0px));
+}
+.wrap { max-width: 480px; margin: 0 auto; display: flex; flex-direction: column; gap: 14px; }
+.wrap > *, .stack > * { min-width: 0; }
+.stack { display: flex; flex-direction: column; gap: 14px; }
+button { font: inherit; color: inherit; cursor: pointer; }
+button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+h1, h2, h3 { margin: 0; text-wrap: balance; }
+
+.top { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.top h1 { font-size: 20px; font-weight: 700; letter-spacing: -0.01em; }
+.who { font-size: 13px; color: var(--muted); }
+.ghost { background: none; border: 1px solid var(--line); border-radius: 8px; padding: 6px 10px; font-size: 13px; color: var(--muted); }
+.banner-local { font-size: 12px; color: var(--muted); background: var(--off); border-radius: 8px; padding: 8px 12px; }
+
+.status { border-radius: 12px; padding: 12px 14px; font-weight: 500; display: flex; align-items: center; gap: 10px; }
+.status.ok { background: var(--ok-bg); color: var(--ok); }
+.status.miss { background: var(--miss-bg); color: var(--miss); }
+.status b { font-size: 18px; }
+.viewing { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.viewing .t { font-weight: 700; }
+.viewing .s { font-size: 12px; color: var(--muted); }
+
+.card { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 14px; }
+.monthbar { display: flex; align-items: center; justify-content: space-between; margin-bottom: 10px; }
+.monthbar h2 { font-size: 17px; font-weight: 700; }
+.nav { width: 40px; height: 40px; border-radius: 10px; border: 1px solid var(--line); background: var(--surface); font-size: 18px; }
+.grid { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 4px; }
+.dow { text-align: center; font-size: 12px; color: var(--muted); padding-bottom: 4px; }
+.day {
+  min-height: 64px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface);
+  padding: 4px 2px 4px; display: flex; flex-direction: column; align-items: center; gap: 3px; min-width: 0;
+}
+.day .n { font-size: 13px; font-variant-numeric: tabular-nums; }
+.day.today { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
+.day.today .n { color: var(--accent); font-weight: 700; }
+.day.leave { background: var(--off); }
+.day.blank { border: 0; background: none; pointer-events: none; }
+.pills { display: flex; flex-direction: column; gap: 2px; width: 100%; padding: 0 2px; }
+.pill {
+  font-size: 11px; line-height: 1; padding: 4px 0; border-radius: 6px; text-align: center; font-weight: 700;
+  border: 1px solid var(--line); color: var(--muted); background: var(--surface);
+}
+.pill.done { background: var(--ok-bg); color: var(--ok); border-color: transparent; }
+.pill.miss { background: var(--miss); color: #fff; border-color: transparent; }
+.pill.pend { border-color: var(--accent); color: var(--accent); }
+.pill.soft { border-style: dashed; }
+.leave-tag { font-size: 11px; color: var(--muted); margin-top: 6px; }
+.legend { display: flex; flex-wrap: wrap; gap: 6px 14px; margin-top: 12px; font-size: 12px; color: var(--muted); }
+.legend span { display: inline-flex; align-items: center; gap: 6px; }
+.legend .pill { width: 28px; font-style: normal; }
+
+.sec-title { font-size: 14px; font-weight: 700; margin-bottom: 8px; }
+.chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.chip { border: 1px solid var(--line); background: var(--surface); border-radius: 999px; padding: 6px 12px; font-size: 13px; }
+.chip.miss { border-color: var(--miss); color: var(--miss); background: var(--miss-bg); }
+.chip.special { border-style: dashed; }
+.chip[aria-pressed="true"] { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
+.empty { color: var(--muted); font-size: 13px; margin: 0; }
+
+.sum { width: 100%; border-collapse: collapse; font-size: 14px; font-variant-numeric: tabular-nums; }
+.sum td { padding: 6px 0; border-bottom: 1px solid var(--line); vertical-align: top; }
+.sum td:last-child { text-align: right; white-space: nowrap; padding-left: 8px; }
+.sum tr:last-child td { border-bottom: 0; }
+.sum.total tr:last-child td { font-weight: 700; }
+.sum .cnt { color: var(--muted); padding-left: 8px; }
+.sum .sub { color: var(--muted); font-size: 12px; }
+
+/* 동료 목록 */
+.person { width: 100%; display: flex; align-items: center; justify-content: space-between; gap: 10px; text-align: left; background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; }
+.person .nm { font-weight: 500; }
+.person .dp { font-size: 12px; color: var(--muted); }
+.badge { font-size: 12px; font-weight: 700; padding: 3px 10px; border-radius: 999px; white-space: nowrap; }
+.badge.miss { background: var(--miss); color: #fff; }
+.badge.ok { background: var(--ok-bg); color: var(--ok); }
+
+/* 식당 */
+.rtabs { display: flex; gap: 6px; overflow-x: auto; padding-bottom: 4px; }
+.rtabs .chip { flex: none; white-space: nowrap; padding: 8px 14px; }
+.big { font-size: 30px; font-weight: 700; font-variant-numeric: tabular-nums; letter-spacing: -0.02em; }
+.big.neg { color: var(--miss); }
+.fig { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 12px; }
+.fig div { background: var(--bg); border-radius: 10px; padding: 8px 10px; }
+.fig .k { font-size: 12px; color: var(--muted); }
+.fig .v { font-weight: 700; font-variant-numeric: tabular-nums; }
+.xbtn { background: none; border: 0; color: var(--miss); font-size: 13px; padding: 2px 6px; }
+
+/* 하단 탭 */
+.tabs {
+  position: fixed; left: 0; right: 0; bottom: 0; z-index: 10; display: flex; background: var(--surface); border-top: 1px solid var(--line);
+  padding: 0 max(8px, env(safe-area-inset-right, 0px)) env(safe-area-inset-bottom, 0px) max(8px, env(safe-area-inset-left, 0px));
+}
+.tabs button { flex: 1; padding: 14px 0; background: none; border: 0; border-top: 3px solid transparent; font-size: 14px; color: var(--muted); }
+.tabs button[aria-current="page"] { color: var(--accent); font-weight: 700; border-top-color: var(--accent); }
+
+/* 시트 */
+.scrim { position: fixed; inset: 0; background: rgba(10, 16, 22, .5); z-index: 20; }
+.sheet {
+  position: fixed; left: 0; right: 0; bottom: 0; z-index: 21; max-height: 92%; overflow-y: auto;
+  background: var(--surface); color: var(--ink); border-radius: 18px 18px 0 0;
+  padding: 16px max(16px, env(safe-area-inset-right, 0px)) calc(24px + env(safe-area-inset-bottom, 0px)) max(16px, env(safe-area-inset-left, 0px));
+}
+.sheet-in { max-width: 480px; margin: 0 auto; display: flex; flex-direction: column; gap: 16px; }
+.sheet-head { display: flex; justify-content: space-between; align-items: center; }
+.sheet-head h2 { font-size: 18px; }
+.meal { border: 1px solid var(--line); border-radius: 12px; padding: 12px; display: flex; flex-direction: column; gap: 10px; }
+.meal-head { display: flex; justify-content: space-between; align-items: center; }
+.meal-head h3 { font-size: 15px; }
+.tag { font-size: 12px; padding: 2px 8px; border-radius: 999px; background: var(--off); color: var(--muted); }
+.tag.done { background: var(--ok-bg); color: var(--ok); }
+.tag.miss { background: var(--miss-bg); color: var(--miss); }
+.field { display: flex; flex-direction: column; gap: 4px; }
+.field label, .lbl { font-size: 13px; color: var(--muted); }
+input[type=text], input[type=number], input[type=date], select {
+  font: inherit; font-size: 16px; padding: 10px 12px; border-radius: 10px; border: 1px solid var(--line);
+  background: var(--bg); color: var(--ink); width: 100%;
+}
+.row { display: flex; gap: 8px; }
+.primary { flex: 1; background: var(--accent); color: var(--accent-ink); border: 0; border-radius: 10px; padding: 12px; font-weight: 700; }
+.primary.sm { flex: none; padding: 8px 14px; font-size: 14px; }
+.danger { background: none; border: 1px solid var(--line); color: var(--miss); border-radius: 10px; padding: 12px 14px; }
+.hint { font-size: 12px; color: var(--muted); margin: 0; }
+.hint.warn { color: var(--miss); }
+.err { font-size: 13px; color: var(--miss); margin: 0; }
+.switch { display: flex; align-items: center; gap: 10px; padding: 10px 12px; border-radius: 10px; background: var(--off); font-size: 14px; }
+.switch input { width: 20px; height: 20px; accent-color: var(--accent); }
+
+/* 설정 */
+.sch { display: grid; grid-template-columns: 40px 1fr 1fr; gap: 8px; align-items: center; }
+.sch .d { font-weight: 700; }
+.tog { position: relative; }
+.tog input { position: absolute; opacity: 0; inset: 0; width: 100%; height: 100%; margin: 0; cursor: pointer; }
+.tog span { display: block; text-align: center; padding: 10px 0; border-radius: 10px; border: 1px solid var(--line); background: var(--surface); font-size: 14px; }
+.tog input:checked + span { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); font-weight: 700; }
+.tog input:focus-visible + span { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+#toast {
+  position: fixed; left: 50%; transform: translateX(-50%); bottom: calc(80px + env(safe-area-inset-bottom, 0px));
+  background: var(--ink); color: var(--bg); padding: 10px 16px; border-radius: 999px; font-size: 14px; z-index: 30;
+}
+@media (prefers-reduced-motion: no-preference) { .sheet { animation: up .18s ease-out; } @keyframes up { from { transform: translateY(24px); opacity: .6; } } }
+</style>
+</head><body>
+<div class="wrap">
+  <div class="top">
+    <div>
+      <h1>식사 장부</h1>
+      <div class="who" id="who">&nbsp;</div>
+    </div>
+    <button class="ghost" id="btn-setup" hidden>근무시간 설정</button>
+  </div>
+  <div id="notice"></div>
+  <div id="main"><div class="card"><p class="empty">불러오는 중이에요…</p></div></div>
+</div>
+<nav class="tabs" id="tabs" hidden>
+  <button data-tab="cal">내 달력</button>
+  <button data-tab="rest">식당</button>
+  <button data-tab="people">동료</button>
+  <button data-tab="pt">입원환자</button>
+</nav>
+<div id="layer"></div>
+<div id="toast" hidden></div>
+
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore-compat.js"></script>
+<script src="firebase-config.js"></script>
+<script>
+(function () {
+  // 계약 식당 목록. 식당이 늘거나 줄면 여기만 고치면 됩니다. id는 영문 소문자로, 한 번 정하면 바꾸지 마세요.
+  // coupon: 금액 대신 쿠폰 1장을 차감합니다. special: 특식(입력만 하고 금액·장부 차감 없음).
+  var BUILTIN = [
+    { id: "chicken", n: "치킨영토", coupon: true }, { id: "subway", n: "서브웨이" }, { id: "seoul", n: "서울김밥" },
+    { id: "ssada", n: "싸다김밥" }, { id: "bon", n: "본도시락" }, { id: "jeongseong", n: "정성순대" },
+    { id: "kuni", n: "쿠니라멘" }, { id: "ilbunji", n: "일번지순대국" }, { id: "mimong", n: "미몽" },
+    { id: "special", n: "특식", special: true }
+  ];
+  var SPECIAL = { id: "special", n: "특식", special: true };
+  // 식당 목록: 기본 목록 + 앱에서 추가한 식당(DB의 restaurants). active=false 면 입력 화면에서 숨겨집니다.
+  function rests() {
+    var out = [], seen = {};
+    BUILTIN.filter(function (b) { return !b.special; }).forEach(function (b) {
+      var d = S.rdocs[b.id]; seen[b.id] = 1;
+      out.push({ id: b.id, n: (d && d.name) || b.n, coupon: d && d.coupon != null ? !!d.coupon : !!b.coupon, active: !(d && d.active === false) });
+    });
+    Object.keys(S.rdocs).filter(function (id) { return !seen[id] && id !== "special"; })
+      .sort(function (a, b) { return (S.rdocs[a].createdAt || 0) - (S.rdocs[b].createdAt || 0); })
+      .forEach(function (id) { var d = S.rdocs[id]; out.push({ id: id, n: d.name || id, coupon: !!d.coupon, active: d.active !== false }); });
+    return out;
+  }
+  function restChoices(sel) { return rests().filter(function (r) { return r.active || r.n === sel; }).concat([SPECIAL]); }
+  var DEPTS = ["진료실", "간호부", "물리치료실", "방사선실", "별관"];
+  var DOW = ["일", "월", "화", "수", "목", "금", "토"];
+  var MEALS = { lunch: "점심", dinner: "저녁" };
+  var LIMIT = 10000;
+
+  var $ = function (s) { return document.querySelector(s); };
+  var esc = function (s) { return String(s == null ? "" : s).replace(/[&<>"']/g, function (c) { return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]; }); };
+  var pad = function (n) { return (n < 10 ? "0" : "") + n; };
+  var ymd = function (d) { return d.getFullYear() + "-" + pad(d.getMonth() + 1) + "-" + pad(d.getDate()); };
+  var parse = function (s) { var p = s.split("-"); return new Date(+p[0], +p[1] - 1, +p[2]); };
+  var won = function (n) { return Number(n).toLocaleString("ko-KR") + "원"; };
+  var restByName = function (n) { return rests().concat([SPECIAL]).filter(function (r) { return r.n === n; })[0]; };
+  var restById = function (i) { return rests().concat([SPECIAL]).filter(function (r) { return r.id === i; })[0]; };
+  var amt = function (r, n) { return r.coupon ? Number(n).toLocaleString("ko-KR") + "장" : won(n); };
+  var shortDate = function (s) { var d = parse(s); return (d.getMonth() + 1) + "/" + d.getDate() + "(" + DOW[d.getDay()] + ")"; };
+
+  var today = ymd(new Date());
+  var now = new Date();
+  var S = {
+    mode: "loading",            // loading | local | cloud
+    view: "loading",            // loading | setup | app
+    tab: "cal",                 // cal | rest | people
+    uid: null, userName: "",
+    members: {}, meals: {}, rdocs: {},
+    month: new Date(now.getFullYear(), now.getMonth(), 1),
+    viewUid: null,              // 동료 탭에서 보고 있는 사람
+    restSel: "chicken",
+    exp: "month", dl: null,                           // 엑셀 내보내기 기간, 다운로드 기능
+    rform: { name: "", coupon: false, open: "" },     // 새 식당 추가 폼
+    pt: { date: today, meal: "lunch", rest: "", name: "", amount: "" },   // 입원환자 대리 입력 폼
+    sheet: null, draft: {}, err: "", canCancelSetup: false
+  };
+  var db = null;
+
+  /* ---------- 저장소: 로그인 상태면 공유 DB, 아니면 이 기기에만 저장 ---------- */
+  var LS = "meal-ledger-v2";
+  function lsRead() { try { return JSON.parse(localStorage.getItem(LS) || "{}"); } catch (e) { return {}; } }
+  function lsWrite() { try { localStorage.setItem(LS, JSON.stringify({ members: S.members, meals: S.meals, rdocs: S.rdocs })); } catch (e) {} }
+
+  var store = {
+    saveProfile: async function (p) {
+      var doc = Object.assign({ uid: S.uid }, p);
+      if (S.mode === "cloud") await db.doc("members/" + S.uid).set(doc);
+      S.members[S.uid] = doc; lsWrite();
+    },
+    putMeal: async function (id, m) {
+      if (S.mode === "cloud") await db.doc("meals/" + id).set(m);
+      S.meals[id] = m; lsWrite();
+    },
+    delMeal: async function (id) {
+      if (S.mode === "cloud") await db.doc("meals/" + id).delete();
+      delete S.meals[id]; lsWrite();
+    },
+    putRest: async function (id, d) {
+      if (S.mode === "cloud") await db.doc("restaurants/" + id).set(d);
+      S.rdocs[id] = d; lsWrite();
+    }
+  };
+
+  /* ---------- 사람·날짜 계산 (uid 별) ---------- */
+  var me = function () { return S.members[S.uid] || null; };
+  function mget(uid, date, meal) { return S.meals[uid + "_" + date + "_" + meal] || null; }
+  function isLeave(uid, date) { var P = S.members[uid]; return !!(P && (P.leaves || []).indexOf(date) >= 0); }
+  function scheduled(uid, date, meal) {
+    var P = S.members[uid];
+    if (!P || isLeave(uid, date)) return false;
+    var sc = P.schedule && P.schedule[parse(date).getDay()];
+    return !!(sc && sc[meal === "lunch" ? "l" : "d"]);
+  }
+  // done: 입력함 / miss: 먹을 수 있는 날인데 입력 안 함 / pend: 오늘·앞으로 / soft: 설정 이전 날짜
+  function state(uid, date, meal) {
+    if (mget(uid, date, meal)) return "done";
+    if (!scheduled(uid, date, meal)) return "";
+    if (date >= today) return "pend";
+    if (date < (S.members[uid].since || "0000-00-00")) return "soft";
+    return "miss";
+  }
+  function missingList(uid) {
+    var out = [], P = S.members[uid];
+    if (!P) return out;
+    var d = parse(today); d.setDate(d.getDate() - 1);
+    for (var i = 0; i < 45; i++) {
+      var k = ymd(d);
+      if (k < (P.since || "0000-00-00")) break;
+      ["dinner", "lunch"].forEach(function (m) { if (state(uid, k, m) === "miss") out.push({ date: k, meal: m }); });
+      d.setDate(d.getDate() - 1);
+    }
+    return out;
+  }
+  function dayLabel(date) { var d = parse(date); return (d.getMonth() + 1) + "월 " + d.getDate() + "일 " + DOW[d.getDay()] + "요일"; }
+  function monthPrefix() { return S.month.getFullYear() + "-" + pad(S.month.getMonth() + 1) + "-"; }
+
+  /* ---------- 화면: 달력 ---------- */
+  function pillHTML(uid, date, meal) {
+    var st = state(uid, date, meal);
+    if (!st) return "";
+    var e = mget(uid, date, meal);
+    var lbl = meal === "lunch" ? "점" : "저";
+    var mark = st === "done" ? (e.special ? "특" : "✓") : st === "miss" ? "!" : "";
+    return '<span class="pill ' + st + '">' + lbl + mark + "</span>";
+  }
+  function stText(uid, k, meal) { var s = state(uid, k, meal); return s === "done" ? "입력함" : s === "miss" ? "입력 안 함" : s === "pend" ? "예정" : "해당 없음"; }
+
+  function calHTML(uid) {
+    var P = S.members[uid], own = uid === S.uid;
+    var y = S.month.getFullYear(), m = S.month.getMonth();
+    var startDow = new Date(y, m, 1).getDay(), days = new Date(y, m + 1, 0).getDate();
+    var cells = DOW.map(function (d) { return '<div class="dow">' + d + "</div>"; }).join("");
+    for (var b = 0; b < startDow; b++) cells += '<div class="day blank"></div>';
+    for (var i = 1; i <= days; i++) {
+      var k = y + "-" + pad(m + 1) + "-" + pad(i);
+      var leave = isLeave(uid, k);
+      var aria = dayLabel(k) + (leave ? ", 휴무" : ", 점심 " + stText(uid, k, "lunch") + ", 저녁 " + stText(uid, k, "dinner"));
+      cells += '<button class="day' + (k === today ? " today" : "") + (leave ? " leave" : "") + '" data-date="' + k + '" aria-label="' + aria + '">' +
+        '<span class="n">' + i + "</span>" +
+        (leave ? '<span class="leave-tag">휴무</span>' : '<span class="pills">' + pillHTML(uid, k, "lunch") + pillHTML(uid, k, "dinner") + "</span>") + "</button>";
+    }
+    var miss = missingList(uid);
+    var who = own ? "" : esc(P.name) + "님이 ";
+    var status = miss.length
+      ? '<div class="status miss"><b>' + miss.length + "건</b> " + who + "입력하지 않은 식사가 있어요</div>"
+      : '<div class="status ok"><b>✓</b> ' + who + "빠진 기록이 없어요</div>";
+    var chips = miss.length
+      ? '<div class="card"><div class="sec-title">입력 안 한 식사</div><div class="chips">' +
+        miss.slice(0, 12).map(function (x) { return '<button class="chip miss" data-date="' + x.date + '">' + shortDate(x.date) + " " + MEALS[x.meal] + "</button>"; }).join("") +
+        (miss.length > 12 ? '<span class="empty">외 ' + (miss.length - 12) + "건</span>" : "") + "</div></div>"
+      : "";
+    var back = own ? "" :
+      '<div class="card viewing"><div><div class="t">' + esc(P.name) + '</div><div class="s">' + esc(P.dept) + ' · 보기만 가능해요</div></div><button class="ghost" data-back="1">← 동료 목록</button></div>';
+    return back + status +
+      '<div class="card"><div class="monthbar"><button class="nav" data-nav="-1" aria-label="이전 달">‹</button><h2>' + y + "년 " + (m + 1) + '월</h2><button class="nav" data-nav="1" aria-label="다음 달">›</button></div>' +
+      '<div class="grid">' + cells + "</div>" +
+      '<div class="legend"><span><i class="pill done">점✓</i>입력함</span><span><i class="pill done">저특</i>특식</span><span><i class="pill miss">저!</i>입력 안 함</span><span><i class="pill pend">점</i>오늘·앞으로</span></div></div>' +
+      chips + summaryHTML(uid, own);
+  }
+
+  function summaryHTML(uid, own) {
+    var pre = monthPrefix(), by = {}, total = 0, n = 0, sp = 0;
+    Object.keys(S.meals).forEach(function (id) {
+      var m = S.meals[id];
+      if (m.uid !== uid || m.date.indexOf(pre) !== 0) return;
+      n++;
+      if (m.special) { sp++; return; }
+      var b = by[m.rest] || (by[m.rest] = { cnt: 0, amt: 0, coupon: 0 });
+      b.cnt++; b.amt += m.amount || 0; b.coupon += m.coupon || 0; total += m.amount || 0;
+    });
+    var rows = Object.keys(by).map(function (r) {
+      var b = by[r];
+      return "<tr><td>" + esc(r) + '<span class="cnt">' + b.cnt + "회</span></td><td>" + (b.coupon ? "쿠폰 " + b.coupon + "장" : won(b.amt)) + "</td></tr>";
+    }).join("") + (sp ? "<tr><td>특식<span class=\"cnt\">" + sp + "회</span></td><td>-</td></tr>" : "");
+    return '<div class="card"><div class="sec-title">' + (S.month.getMonth() + 1) + "월에 " + (own ? "내가" : esc(S.members[uid].name) + "님이") + " 먹은 식사</div>" +
+      (n ? '<table class="sum total">' + rows + "<tr><td>금액 합계</td><td>" + won(total) + "</td></tr></table>" : '<p class="empty">이 달에 입력한 식사가 아직 없어요.</p>') + "</div>";
+  }
+
+  /* ---------- 화면: 동료 ---------- */
+  function peopleHTML() {
+    var list = Object.keys(S.members).map(function (uid) { return { uid: uid, P: S.members[uid], miss: missingList(uid).length }; });
+    list.sort(function (a, b) { return b.miss - a.miss || a.P.name.localeCompare(b.P.name, "ko"); });
+    var pending = list.filter(function (x) { return x.miss > 0; }).length;
+    var status = pending
+      ? '<div class="status miss"><b>' + pending + "명</b> 입력하지 않은 식사가 있어요</div>"
+      : '<div class="status ok"><b>✓</b> 모두 빠짐없이 입력했어요</div>';
+    var rows = list.map(function (x) {
+      return '<button class="person" data-person="' + esc(x.uid) + '"><span><span class="nm">' + esc(x.P.name) + (x.uid === S.uid ? " (나)" : "") + '</span><br><span class="dp">' + esc(x.P.dept) + "</span></span>" +
+        (x.miss ? '<span class="badge miss">' + x.miss + "건 입력 안 함</span>" : '<span class="badge ok">✓ 빠짐없음</span>') + "</button>";
+    }).join("");
+    return status + '<div class="stack">' + (rows || '<p class="empty">아직 등록한 사람이 없어요.</p>') + "</div>" +
+      '<p class="hint">이름을 누르면 그 사람의 달력을 볼 수 있어요. 최근 45일 기준이에요.</p>';
+  }
+
+  /* ---------- 화면: 식당 ---------- */
+  function restStats(id) {
+    var r = restById(id), d = S.rdocs[id] || {};
+    var base = d.opening != null ? Number(d.opening) : null, bd = d.openingDate || "";
+    var paid = 0, pays = d.payments || [];
+    pays.forEach(function (p) { paid += Number(p.amount) || 0; });
+    var used = 0, byMonth = [], pre = monthPrefix(), monthUsed = 0;
+    Object.keys(S.meals).forEach(function (k) {
+      var m = S.meals[k];
+      if (m.rest !== r.n || m.special) return;
+      var v = r.coupon ? (m.coupon || 1) : (m.amount || 0);
+      if (m.date > bd) used += v;
+      if (m.date.indexOf(pre) === 0) { monthUsed += v; byMonth.push(m); }
+    });
+    return { r: r, d: d, base: base, bd: bd, pays: pays, paid: paid, used: used, monthUsed: monthUsed, byMonth: byMonth,
+      remain: base == null ? null : base + paid - used };
+  }
+  function restHTML() {
+    var id = S.restSel, st = restStats(id), r = st.r;
+    var tabs = rests().filter(function (x) { return x.active; }).map(function (x) { return '<button class="chip" data-rtab="' + x.id + '" aria-pressed="' + (x.id === id) + '">' + esc(x.n) + "</button>"; }).join("");
+    var remainBlock = st.remain == null
+      ? '<p class="empty">남은 금액을 계산하려면 기준 잔액을 먼저 입력해 주세요.</p>'
+      : '<div class="big' + (st.remain < 0 ? " neg" : "") + '">' + amt(r, st.remain) + "</div>" +
+        (st.remain < 0 ? '<p class="hint warn">사용한 금액이 결제한 금액보다 많아요. 다음 결제가 필요해요.</p>' : "");
+    var head = '<div class="card"><div class="sec-title">' + esc(r.n) + " 남은 " + (r.coupon ? "쿠폰" : "금액") + "</div>" + remainBlock +
+      (st.base != null ? '<div class="fig"><div><div class="k">기준 잔액 (' + shortDate(st.bd) + ")</div><div class=\"v\">" + amt(r, st.base) + '</div></div>' +
+        '<div><div class="k">기준일 이후 결제</div><div class="v">' + amt(r, st.paid) + '</div></div>' +
+        '<div><div class="k">기준일 이후 사용</div><div class="v">' + amt(r, st.used) + '</div></div>' +
+        '<div><div class="k">' + (S.month.getMonth() + 1) + '월 사용</div><div class="v">' + amt(r, st.monthUsed) + "</div></div></div>" : "") +
+      '<div class="row" style="margin-top:12px"><button class="primary sm" data-pay="' + id + '">+ 결제 추가</button><button class="ghost" data-base="' + id + '">기준 잔액 고치기</button></div></div>';
+
+    // 이번 달 사람별
+    var people = {};
+    st.byMonth.forEach(function (m) {
+      var key = m.uid === "pt" ? "pt_" + m.name : m.uid;
+      var p = people[key] || (people[key] = { name: m.name, dept: m.dept, cnt: 0, amt: 0 });
+      p.cnt++; p.amt += r.coupon ? (m.coupon || 1) : (m.amount || 0);
+    });
+    var plist = Object.keys(people).map(function (k) { return people[k]; }).sort(function (a, b) { return b.cnt - a.cnt || a.name.localeCompare(b.name, "ko"); });
+    var who = '<div class="card"><div class="monthbar"><button class="nav" data-nav="-1" aria-label="이전 달">‹</button><h2>' + S.month.getFullYear() + "년 " + (S.month.getMonth() + 1) + '월 이용</h2><button class="nav" data-nav="1" aria-label="다음 달">›</button></div>' +
+      (plist.length
+        ? '<div class="sec-title">누가 먹었나</div><table class="sum total">' + plist.map(function (p) {
+            return "<tr><td>" + esc(p.name) + ' <span class="sub">' + esc(p.dept) + '</span><span class="cnt">' + p.cnt + "회</span></td><td>" + amt(r, p.amt) + "</td></tr>";
+          }).join("") + "<tr><td>합계</td><td>" + amt(r, st.monthUsed) + "</td></tr></table>"
+        : '<p class="empty">이 달에 ' + esc(r.n) + "에서 먹은 기록이 아직 없어요.</p>") + "</div>";
+
+    var log = "";
+    if (st.byMonth.length) {
+      var sorted = st.byMonth.slice().sort(function (a, b) { return a.date < b.date ? 1 : a.date > b.date ? -1 : (a.meal < b.meal ? 1 : -1); });
+      log = '<div class="card"><div class="sec-title">날짜별 내역</div><table class="sum">' + sorted.map(function (m) {
+        return "<tr><td>" + shortDate(m.date) + " " + MEALS[m.meal] + ' · ' + esc(m.name) + "</td><td>" + (r.coupon ? "1장" : won(m.amount)) + "</td></tr>";
+      }).join("") + "</table></div>";
+    }
+    var pays = "";
+    if (st.pays.length) {
+      var ps = st.pays.slice().sort(function (a, b) { return a.date < b.date ? 1 : -1; });
+      pays = '<div class="card"><div class="sec-title">앱에서 추가한 결제</div><table class="sum">' + ps.map(function (p) {
+        return "<tr><td>" + shortDate(p.date) + '</td><td>' + amt(r, p.amount) + ' <button class="xbtn" data-delpay="' + id + ":" + p.id + '" aria-label="결제 삭제">삭제</button></td></tr>';
+      }).join("") + "</table></div>";
+    }
+    return '<div class="rtabs" role="tablist">' + tabs + '<button class="chip" data-rmgr="1">＋ 식당 관리</button></div>' + (S.dl ? '<div style="display:flex;justify-content:flex-end"><button class="ghost" data-exp="1">엑셀로 내보내기</button></div>' : '') + head + who + log + pays;
+  }
+
+  /* ---------- 화면: 입원환자 대리 입력 ---------- */
+  // 환자 기록은 uid가 "pt"인 식사로 저장돼요. 같은 환자·날짜·끼니는 같은 번호를 쓰기 때문에 다시 저장하면 덮어써요.
+  function ptKey(date, meal, name) { return "pt_" + date + "_" + meal + "_" + Array.from(name).map(function (c) { return c.codePointAt(0).toString(36); }).join("-"); }
+  function ptNameOptions() {
+    var s = {};
+    Object.keys(S.meals).forEach(function (k) { var m = S.meals[k]; if (m.uid === "pt") s[m.name] = 1; });
+    return Object.keys(s).sort(function (a, b) { return a.localeCompare(b, "ko"); }).map(function (n) { return '<option value="' + esc(n) + '">'; }).join("");
+  }
+  function ptListHTML() {
+    var date = S.pt.date, rows = [];
+    Object.keys(S.meals).forEach(function (k) { var m = S.meals[k]; if (m.uid === "pt" && m.date === date) rows.push({ id: k, m: m }); });
+    rows.sort(function (a, b) { return a.m.meal === b.m.meal ? a.m.name.localeCompare(b.m.name, "ko") : (a.m.meal < b.m.meal ? 1 : -1); });
+    var head = '<div class="sec-title">' + shortDate(date) + ' 입력한 환자 식사 <span class="cnt" style="color:var(--muted);font-weight:400">' + rows.length + '건</span></div>';
+    if (!rows.length) return head + '<p class="empty">이 날짜에 입력한 환자 식사가 아직 없어요.</p>';
+    return head + '<table class="sum">' + rows.map(function (x) {
+      var m = x.m, r = restByName(m.rest);
+      var v = m.special ? "특식" : m.coupon ? "쿠폰 1장" : won(m.amount);
+      return "<tr><td>" + MEALS[m.meal] + " · " + esc(m.name) + ' <span class="sub">' + esc(m.rest) + "</span></td><td>" + v + ' <button class="xbtn" data-ptdel="' + esc(x.id) + '" aria-label="' + esc(m.name) + ' 삭제">삭제</button></td></tr>';
+    }).join("") + "</table>";
+  }
+  function ptHTML() {
+    var p = S.pt, r = restByName(p.rest);
+    var meals = ["lunch", "dinner"].map(function (m) { return '<button class="chip" data-ptmeal="' + m + '" aria-pressed="' + (p.meal === m) + '">' + MEALS[m] + "</button>"; }).join("");
+    var chips = restChoices(p.rest).map(function (x) { return '<button class="chip' + (x.special ? " special" : "") + '" data-ptrest="' + esc(x.n) + '" aria-pressed="' + (p.rest === x.n) + '">' + esc(x.n) + "</button>"; }).join("");
+    var amount = !r ? '<p class="hint">식당을 먼저 골라 주세요.</p>'
+      : r.special ? '<p class="hint">특식이에요. 금액 없이 저장돼요.</p>'
+      : r.coupon ? '<p class="hint">쿠폰 1장이 차감돼요.</p>'
+      : '<div class="field"><label for="pt-amt">금액 (원)</label><input type="number" inputmode="numeric" min="0" step="100" id="pt-amt" value="' + esc(p.amount) + '" placeholder="예: 9500"></div>';
+    return '<div class="card" style="display:flex;flex-direction:column;gap:14px"><h2 style="font-size:17px">입원환자 식사 대신 입력</h2>' +
+      '<div class="field"><label for="pt-date">날짜</label><input type="date" id="pt-date" value="' + esc(p.date) + '"></div>' +
+      '<div><div class="lbl" style="margin-bottom:6px">끼니</div><div class="chips">' + meals + "</div></div>" +
+      '<div><div class="lbl" style="margin-bottom:6px">식당</div><div class="chips">' + chips + "</div></div>" + amount +
+      '<div class="field"><label for="pt-name">환자 이름</label><input type="text" id="pt-name" list="pt-names" maxlength="20" autocomplete="off" value="' + esc(p.name) + '" placeholder="이름을 입력하세요"><datalist id="pt-names">' + ptNameOptions() + "</datalist>" +
+      '<p class="hint">전에 입력한 이름은 글자를 치면 아래에 나타나요. 저장하면 날짜·끼니·식당은 그대로 두니 이어서 입력하세요.</p></div>' +
+      '<p class="err" id="pt-err"></p><div class="row"><button class="primary" id="btn-pt-save">저장</button></div></div>' +
+      '<div class="card" id="pt-list-card">' + ptListHTML() + "</div>";
+  }
+  async function savePt() {
+    var p = S.pt, r = restByName(p.rest), name = p.name.trim(), err = "";
+    var a = r && !r.coupon && !r.special ? Math.round(Number(p.amount)) : 0;
+    if (!p.date) err = "날짜를 골라 주세요.";
+    else if (!name) err = "환자 이름을 입력해 주세요.";
+    else if (!r) err = "식당을 골라 주세요.";
+    else if (!r.coupon && !r.special && !(a > 0)) err = "금액을 입력해 주세요.";
+    if (err) { $("#pt-err").textContent = err; return; }
+    var doc = { uid: "pt", name: name, dept: "입원환자", date: p.date, meal: p.meal, rest: r.n, amount: a, coupon: r.coupon ? 1 : 0, special: r.special ? 1 : 0, by: S.uid, byName: me().name, at: Date.now() };
+    try { await store.putMeal(ptKey(p.date, p.meal, name), doc); } catch (e) { $("#pt-err").textContent = "저장하지 못했어요. 잠시 후 다시 눌러 주세요."; return; }
+    p.name = ""; p.amount = ""; renderMain(); toast(name + " 저장했어요");
+    var el = $("#pt-name"); if (el) el.focus();
+  }
+  async function delPt(id) {
+    try { await store.delMeal(id); } catch (e) { toast("삭제하지 못했어요"); return; }
+    renderMain(); toast("삭제했어요");
+  }
+
+  /* ---------- 화면: 처음 설정 / 근무시간 수정 ---------- */
+  function setupHTML() {
+    var p = me() || {};
+    var sc = p.schedule || defaultSchedule();
+    var order = [1, 2, 3, 4, 5, 6, 0];
+    var rows = order.map(function (d) {
+      var s = sc[d] || { l: false, d: false };
+      return '<div class="sch"><span class="d">' + DOW[d] + "</span>" +
+        '<label class="tog"><input type="checkbox" id="sch-' + d + '-l"' + (s.l ? " checked" : "") + "><span>점심</span></label>" +
+        '<label class="tog"><input type="checkbox" id="sch-' + d + '-d"' + (s.d ? " checked" : "") + "><span>저녁</span></label></div>";
+    }).join("");
+    return '<div class="card" style="display:flex;flex-direction:column;gap:16px">' +
+      "<h2>" + (me() ? "근무시간 수정" : "처음 한 번만 설정해요") + "</h2>" +
+      '<div class="field"><label for="f-name">이름</label><input type="text" id="f-name" autocomplete="name" value="' + esc(p.name || S.userName) + '"></div>' +
+      '<div class="field"><label for="f-dept">부서</label><select id="f-dept"><option value="">선택하세요</option>' +
+      DEPTS.map(function (d) { return '<option' + (p.dept === d ? " selected" : "") + ">" + d + "</option>"; }).join("") + "</select></div>" +
+      '<div><div class="lbl" style="margin-bottom:8px">식사할 수 있는 요일 (근무하는 날의 식사만 체크하세요)</div>' +
+      '<div class="chips" style="margin-bottom:10px"><button class="chip" data-preset="lunch">평일 점심</button><button class="chip" data-preset="both">평일 점심+저녁</button><button class="chip" data-preset="none">모두 해제</button></div>' +
+      '<div style="display:flex;flex-direction:column;gap:6px">' + rows + "</div>" +
+      '<p class="hint" style="margin-top:8px">연차나 휴무인 날은 달력에서 그 날짜를 눌러 따로 표시해요.</p></div>' +
+      '<p class="err" id="setup-err"></p>' +
+      '<div class="row"><button class="primary" id="btn-save-setup">저장</button>' +
+      (S.canCancelSetup ? '<button class="danger" style="color:var(--ink)" id="btn-cancel-setup">취소</button>' : "") + "</div></div>";
+  }
+  function defaultSchedule() { var s = {}; for (var d = 0; d < 7; d++) s[d] = { l: d >= 1 && d <= 5, d: false }; return s; }
+  function applyPreset(kind) {
+    for (var d = 0; d < 7; d++) {
+      var wk = d >= 1 && d <= 5;
+      $("#sch-" + d + "-l").checked = kind !== "none" && wk;
+      $("#sch-" + d + "-d").checked = kind === "both" && wk;
+    }
+  }
+  async function saveSetup() {
+    var name = $("#f-name").value.trim(), dept = $("#f-dept").value;
+    if (!name) { $("#setup-err").textContent = "이름을 입력해 주세요."; return; }
+    if (!dept) { $("#setup-err").textContent = "부서를 선택해 주세요."; return; }
+    var sc = {};
+    for (var d = 0; d < 7; d++) sc[d] = { l: $("#sch-" + d + "-l").checked, d: $("#sch-" + d + "-d").checked };
+    var old = me() || {};
+    var p = { name: name, dept: dept, schedule: sc, leaves: old.leaves || [], since: old.since || today };
+    try { await store.saveProfile(p); } catch (e) { $("#setup-err").textContent = "저장하지 못했어요. 잠시 후 다시 눌러 주세요."; return; }
+    S.view = "app"; S.tab = "cal"; S.canCancelSetup = false; render(); toast("저장했어요");
+  }
+
+  /* ---------- 시트: 날짜 / 결제 / 기준 잔액 ---------- */
+  function openDay(date) {
+    var uid = S.tab === "people" && S.viewUid ? S.viewUid : S.uid;
+    S.sheet = { k: "day", date: date, uid: uid }; S.err = ""; S.draft = {};
+    if (uid === S.uid) ["lunch", "dinner"].forEach(function (m) {
+      var e = mget(uid, date, m);
+      S.draft[m] = { rest: e ? e.rest : "", amount: e && !e.coupon && !e.special ? String(e.amount) : "" };
+    });
+    renderSheet();
+  }
+  function closeSheet() { S.sheet = null; $("#layer").innerHTML = ""; }
+  function shell(title, body) {
+    return '<div class="scrim" data-close="1"></div><div class="sheet" role="dialog" aria-modal="true" aria-label="' + esc(title) + '"><div class="sheet-in">' +
+      '<div class="sheet-head"><h2>' + esc(title) + '</h2><button class="ghost" data-close="1">닫기</button></div>' + body +
+      (S.err ? '<p class="err">' + esc(S.err) + "</p>" : "") + "</div></div>";
+  }
+  function renderSheet() {
+    var sh = S.sheet;
+    if (!sh) return;
+    var html = "";
+    if (sh.k === "day") {
+      var own = sh.uid === S.uid, leave = isLeave(sh.uid, sh.date), P = S.members[sh.uid];
+      var body = own ? '<label class="switch"><input type="checkbox" id="leave-toggle"' + (leave ? " checked" : "") + '>이 날은 연차·휴무예요 (입력 안 해도 돼요)</label>'
+        : '<p class="hint">' + esc(P.name) + "님 · " + esc(P.dept) + (leave ? " · 이 날은 휴무예요" : "") + "</p>";
+      if (!leave) body += ["lunch", "dinner"].map(function (m) { return mealHTML(sh.uid, sh.date, m, own); }).join("");
+      html = shell(dayLabel(sh.date), body);
+    } else if (sh.k === "pay") {
+      var r = restById(sh.id);
+      html = shell(r.n + " 결제 추가",
+        '<div class="field"><label for="pay-date">결제한 날짜</label><input type="date" id="pay-date" value="' + today + '"></div>' +
+        '<div class="field"><label for="pay-amt">' + (r.coupon ? "쿠폰 수 (장)" : "결제 금액 (원)") + '</label><input type="number" inputmode="numeric" id="pay-amt" placeholder="' + (r.coupon ? "예: 110" : "예: 600000") + '"></div>' +
+        '<div class="row"><button class="primary" id="btn-save-pay">저장</button></div>');
+    } else if (sh.k === "exp") {
+      html = expHTML();
+    } else if (sh.k === "rmgr") {
+      html = rmgrHTML();
+    } else if (sh.k === "base") {
+      var r2 = restById(sh.id), d = S.rdocs[sh.id] || {};
+      html = shell(r2.n + " 기준 잔액",
+        '<p class="hint">기준일까지의 남은 ' + (r2.coupon ? "쿠폰" : "금액") + '을 넣으면, 그 다음 날부터 앱에 입력된 식사가 차감돼요. 사용분보다 결제가 늦은 식당은 마이너스로 입력하세요.</p>' +
+        '<div class="field"><label for="base-date">기준일</label><input type="date" id="base-date" value="' + esc(d.openingDate || today) + '"></div>' +
+        '<div class="field"><label for="base-amt">기준 ' + (r2.coupon ? "쿠폰 수 (장)" : "잔액 (원)") + '</label><input type="number" inputmode="numeric" id="base-amt" value="' + (d.opening != null ? esc(d.opening) : "") + '"></div>' +
+        '<div class="row"><button class="primary" id="btn-save-base">저장</button></div>');
+    }
+    $("#layer").innerHTML = html;
+  }
+  function mealHTML(uid, date, meal, own) {
+    var e = mget(uid, date, meal), st = state(uid, date, meal);
+    var tag = st === "done" ? '<span class="tag done">' + (e.special ? "특식" : "입력함") + "</span>" : st === "miss" ? '<span class="tag miss">입력 안 함</span>' : !scheduled(uid, date, meal) ? '<span class="tag">근무 설정에 없음</span>' : "";
+    if (!own) {
+      var r0 = e && restByName(e.rest);
+      return '<div class="meal"><div class="meal-head"><h3>' + MEALS[meal] + "</h3>" + tag + "</div><div>" +
+        (e ? esc(e.rest) + (e.special ? "" : " · " + (e.coupon ? "쿠폰 1장" : won(e.amount))) : '<span class="empty">기록 없음</span>') + "</div></div>";
+    }
+    var d = S.draft[meal], r = restByName(d.rest);
+    var chips = restChoices(d.rest).map(function (x) {
+      return '<button class="chip' + (x.special ? " special" : "") + '" data-rest="' + esc(x.n) + '" data-meal="' + meal + '" aria-pressed="' + (d.rest === x.n) + '">' + esc(x.n) + "</button>";
+    }).join("");
+    var amount = !r ? '<p class="hint">식당을 먼저 골라 주세요. 특식인 날은 \'특식\'을 고르면 돼요.</p>'
+      : r.special ? '<p class="hint">특식이에요. 금액은 입력하지 않아도 되고, 입력한 것으로 처리돼요.</p>'
+      : r.coupon ? '<p class="hint">쿠폰 1장이 차감돼요.</p>'
+      : '<div class="field"><label for="amt-' + meal + '">금액 (원)</label><input type="number" inputmode="numeric" min="0" step="100" id="amt-' + meal + '" data-meal="' + meal + '" value="' + esc(d.amount) + '" placeholder="예: 9500">' +
+        (Number(d.amount) > LIMIT ? '<p class="hint warn">식사 금액은 10,000원 이하로 부탁드려요.</p>' : "") + "</div>";
+    return '<div class="meal"><div class="meal-head"><h3>' + MEALS[meal] + "</h3>" + tag + '</div><div class="chips">' + chips + "</div>" + amount +
+      '<div class="row"><button class="primary" data-save="' + meal + '">' + (e ? "수정 저장" : "저장") + "</button>" +
+      (e ? '<button class="danger" data-del="' + meal + '">삭제</button>' : "") + "</div></div>";
+  }
+  async function saveMeal(meal) {
+    var d = S.draft[meal], r = restByName(d.rest), date = S.sheet.date, P = me();
+    if (!r) { S.err = "식당을 골라 주세요."; renderSheet(); return; }
+    var a = r.coupon || r.special ? 0 : Math.round(Number(d.amount));
+    if (!r.coupon && !r.special && !(a > 0)) { S.err = "금액을 입력해 주세요."; renderSheet(); return; }
+    var doc = { uid: S.uid, name: P.name, dept: P.dept, date: date, meal: meal, rest: r.n, amount: a, coupon: r.coupon ? 1 : 0, special: r.special ? 1 : 0, at: Date.now() };
+    try { await store.putMeal(S.uid + "_" + date + "_" + meal, doc); } catch (e) { S.err = "저장하지 못했어요. 잠시 후 다시 눌러 주세요."; renderSheet(); return; }
+    closeSheet(); renderMain(); toast(MEALS[meal] + " 저장했어요");
+  }
+  async function delMeal(meal) {
+    var date = S.sheet.date;
+    try { await store.delMeal(S.uid + "_" + date + "_" + meal); } catch (e) { S.err = "삭제하지 못했어요. 잠시 후 다시 눌러 주세요."; renderSheet(); return; }
+    closeSheet(); renderMain(); toast("삭제했어요");
+  }
+  async function toggleLeave(on) {
+    var date = S.sheet.date, p = JSON.parse(JSON.stringify(me()));
+    var set = (p.leaves || []).filter(function (x) { return x !== date; });
+    if (on) set.push(date);
+    p.leaves = set;
+    try { await store.saveProfile(p); } catch (e) { S.err = "저장하지 못했어요."; }
+    renderSheet(); renderMain();
+  }
+  async function savePay() {
+    var id = S.sheet.id, date = $("#pay-date").value, a = Math.round(Number($("#pay-amt").value));
+    if (!date) { S.err = "날짜를 골라 주세요."; renderSheet(); return; }
+    if (!(a > 0)) { S.err = "금액을 입력해 주세요."; renderSheet(); return; }
+    var d = JSON.parse(JSON.stringify(S.rdocs[id] || { name: restById(id).n, opening: null, openingDate: "", payments: [] }));
+    d.payments = d.payments || []; d.payments.push({ id: String(Date.now()), date: date, amount: a });
+    try { await store.putRest(id, d); } catch (e) { S.err = "저장하지 못했어요. 잠시 후 다시 눌러 주세요."; renderSheet(); return; }
+    closeSheet(); renderMain(); toast("결제를 추가했어요");
+  }
+  async function saveBase() {
+    var id = S.sheet.id, date = $("#base-date").value, raw = $("#base-amt").value;
+    if (!date || raw === "") { S.err = "기준일과 기준 잔액을 모두 입력해 주세요."; renderSheet(); return; }
+    var d = JSON.parse(JSON.stringify(S.rdocs[id] || { name: restById(id).n, payments: [] }));
+    d.opening = Math.round(Number(raw)); d.openingDate = date;
+    try { await store.putRest(id, d); } catch (e) { S.err = "저장하지 못했어요. 잠시 후 다시 눌러 주세요."; renderSheet(); return; }
+    closeSheet(); renderMain(); toast("저장했어요");
+  }
+  async function delPay(key) {
+    var parts = key.split(":"), id = parts[0], pid = parts[1];
+    var d = JSON.parse(JSON.stringify(S.rdocs[id] || {}));
+    d.payments = (d.payments || []).filter(function (p) { return p.id !== pid; });
+    try { await store.putRest(id, d); } catch (e) { toast("삭제하지 못했어요"); return; }
+    renderMain(); toast("결제를 삭제했어요");
+  }
+
+  /* ---------- 엑셀 내보내기 ---------- */
+  var xlsxP = null;
+  function loadXLSX() {   // 내보낼 때만 엑셀 도구를 불러와요
+    if (window.XLSX) return Promise.resolve(window.XLSX);
+    if (xlsxP) return xlsxP;
+    xlsxP = new Promise(function (res, rej) {
+      var s = document.createElement("script");
+      s.src = "https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js";
+      s.onload = function () { res(window.XLSX); };
+      s.onerror = function () { xlsxP = null; rej(new Error("load")); };
+      document.head.appendChild(s);
+    });
+    return xlsxP;
+  }
+  function expHTML() {
+    var all = S.exp === "all";
+    return shell("엑셀로 내보내기",
+      '<div><div class="lbl" style="margin-bottom:6px">내보낼 기간</div><div class="chips"><button class="chip" data-exprange="month" aria-pressed="' + (!all) + '">' + S.month.getFullYear() + "년 " + (S.month.getMonth() + 1) + '월</button><button class="chip" data-exprange="all" aria-pressed="' + all + '">전체 기간</button></div></div>' +
+      '<p class="hint">식당별 시트(일 자 · 부 서 · 이 름 · 점심 / 저녁 · 메 뉴 · 금액), 정산 요약, 전체 기록이 한 파일에 들어요. 월은 식당 탭에서 고른 달이에요.</p>' +
+      '<div class="row"><button class="primary" id="btn-export">엑셀 파일 만들기</button></div>');
+  }
+  async function doExport() {
+    var X;
+    try { X = await loadXLSX(); } catch (e) { S.err = "엑셀 도구를 불러오지 못했어요. 잠시 후 다시 눌러 주세요."; renderSheet(); return; }
+    var all = S.exp === "all", pre = monthPrefix();
+    var mo = { lunch: 0, dinner: 1 };
+    var rows = Object.keys(S.meals).map(function (k) { return S.meals[k]; }).filter(function (m) { return all || m.date.indexOf(pre) === 0; });
+    rows.sort(function (a, b) { return a.date < b.date ? -1 : a.date > b.date ? 1 : (mo[a.meal] - mo[b.meal]) || a.name.localeCompare(b.name, "ko"); });
+    if (!rows.length) { S.err = "이 기간에 내보낼 기록이 없어요."; renderSheet(); return; }
+    var dt = function (s) { var p = s.split("-"); return new Date(Date.UTC(+p[0], +p[1] - 1, +p[2])); };
+    var wb = X.utils.book_new();
+    function addSheet(name, aoa, widths, dateCols) {
+      var ws = X.utils.aoa_to_sheet(aoa, { cellDates: true });
+      ws["!cols"] = widths.map(function (w) { return { wch: w }; });
+      for (var i = 1; i < aoa.length; i++) dateCols.forEach(function (c) { var cell = ws[X.utils.encode_cell({ r: i, c: c })]; if (cell && cell.t === "d") cell.z = "yyyy-mm-dd"; });
+      X.utils.book_append_sheet(wb, ws, name.replace(/[:\\\/?*\[\]]/g, "").slice(0, 31));
+    }
+    // 정산 요약
+    var sum = [["식당", "구분", "기준일", "기준 잔액", "기준일 이후 결제", "기준일 이후 사용", "남은 금액(쿠폰)", "내보낸 기간 사용"]];
+    rests().forEach(function (r) {
+      var st = restStats(r.id), used = 0;
+      rows.forEach(function (m) { if (m.rest === r.n && !m.special) used += r.coupon ? (m.coupon || 1) : (m.amount || 0); });
+      sum.push([r.n + (r.active ? "" : " (숨김)"), r.coupon ? "쿠폰(장)" : "금액(원)", st.base == null ? "" : dt(st.bd), st.base == null ? "" : st.base, st.paid, st.used, st.remain == null ? "" : st.remain, used]);
+    });
+    addSheet("정산 요약", sum, [16, 12, 12, 14, 16, 16, 16, 16], [2]);
+    // 식당별 시트 (기존 엑셀과 같은 열)
+    rests().forEach(function (r) {
+      var mine = rows.filter(function (m) { return m.rest === r.n && !m.special; });
+      if (!mine.length && !r.active) return;
+      var aoa = [["일 자", "부 서", "이 름", "점심 / 저녁", "메 뉴", r.coupon ? "쿠 폰" : "금액"]], total = 0;
+      mine.forEach(function (m) { var v = r.coupon ? (m.coupon || 1) : (m.amount || 0); total += v; aoa.push([dt(m.date), m.dept, m.name, MEALS[m.meal], m.rest, v]); });
+      aoa.push(["합계", "", "", "", "", total]);
+      addSheet(r.n, aoa, [12, 12, 10, 12, 14, 10], [0]);
+    });
+    // 전체 기록
+    var allRows = [["일 자", "부 서", "이 름", "점심 / 저녁", "메 뉴", "금액", "쿠 폰", "특식", "입력한 사람"]];
+    rows.forEach(function (m) { allRows.push([dt(m.date), m.dept, m.name, MEALS[m.meal], m.rest, m.amount || 0, m.coupon || 0, m.special ? "특식" : "", m.uid === "pt" ? (m.byName || "") + " (대리 입력)" : m.name]); });
+    addSheet("전체 기록", allRows, [12, 12, 10, 12, 14, 10, 8, 8, 20], [0]);
+    var out = X.write(wb, { bookType: "xlsx", type: "array" });
+    var blob = new Blob([new Uint8Array(out)], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" });
+    var fname = all ? "식사장부_전체_" + today + ".xlsx" : "식사장부_" + S.month.getFullYear() + "-" + pad(S.month.getMonth() + 1) + ".xlsx";
+    try { await S.dl.save({ filename: fname, data: blob }); }
+    catch (e) {
+      if (e && e.code === "declined") return;
+      S.err = e && e.code === "host_unavailable" ? "이 앱에서는 파일을 저장할 수 없어요. 브라우저나 컴퓨터에서 열어 주세요." : "파일을 저장하지 못했어요. 잠시 후 다시 눌러 주세요.";
+      renderSheet(); return;
+    }
+    closeSheet(); toast("엑셀 파일을 저장했어요");
+  }
+
+  /* ---------- 식당 추가 · 숨기기 ---------- */
+  function rmgrHTML() {
+    var f = S.rform;
+    var rows = rests().map(function (r) {
+      return "<tr><td>" + esc(r.n) + ' <span class="sub">' + (r.coupon ? "쿠폰제" : "금액제") + (r.active ? "" : " · 숭김") + "</span></td><td>" +
+        (r.active ? "" : '<button class="xbtn" style="color:var(--accent)" data-rview="' + r.id + '">보기</button>') +
+        '<button class="xbtn" style="color:' + (r.active ? "var(--miss)" : "var(--accent)") + '" data-rtoggle="' + r.id + '">' + (r.active ? "숨기기" : "다시 쓰기") + "</button></td></tr>";
+    }).join("");
+    return shell("식당 관리",
+      '<table class="sum">' + rows + '</table><p class="hint">숨긴 식당은 입력 화면에 나오지 않지만 지난 기록과 잔액은 그대로 남아요. 이름은 지난 기록과 연결되어 있어서 바꿀 수 없어요.</p>' +
+      '<div class="meal"><h3>새 식당 추가</h3>' +
+      '<div class="field"><label for="rn-name">식당 이름</label><input type="text" id="rn-name" maxlength="12" autocomplete="off" value="' + esc(f.name) + '"></div>' +
+      '<div class="chips"><button class="chip" data-rtype="amount" aria-pressed="' + (!f.coupon) + '">금액제</button><button class="chip" data-rtype="coupon" aria-pressed="' + (!!f.coupon) + '">쿠폰제</button></div>' +
+      '<div class="field"><label for="rn-open">지금 남은 ' + (f.coupon ? "쿠폰 수 (장)" : "금액 (원)") + ' · 모르면 비워 두세요</label><input type="number" inputmode="numeric" id="rn-open" value="' + esc(f.open) + '"></div>' +
+      '<div class="row"><button class="primary" id="btn-add-rest">추가</button></div></div>');
+  }
+  async function addRest() {
+    var f = S.rform, name = f.name.trim();
+    if (!name) { S.err = "식당 이름을 입력해 주세요."; renderSheet(); return; }
+    if (name === SPECIAL.n || rests().some(function (r) { return r.n === name; })) { S.err = "이미 있는 이름이에요."; renderSheet(); return; }
+    var id = "r" + Date.now().toString(36);
+    var doc = { name: name, coupon: !!f.coupon, active: true, opening: f.open === "" ? null : Math.round(Number(f.open)), openingDate: today, payments: [], createdAt: Date.now() };
+    try { await store.putRest(id, doc); } catch (e) { S.err = "저장하지 못했어요. 잠시 후 다시 눌러 주세요."; renderSheet(); return; }
+    S.rform = { name: "", coupon: false, open: "" }; S.restSel = id; S.err = ""; closeSheet(); renderMain(); toast(name + " 추가했어요");
+  }
+  async function toggleRest(id) {
+    var r = restById(id);
+    var d = JSON.parse(JSON.stringify(S.rdocs[id] || { name: r.n, coupon: !!r.coupon, payments: [], opening: null, openingDate: "" }));
+    d.active = !r.active;
+    S.err = "";
+    try { await store.putRest(id, d); } catch (e) { S.err = "저장하지 못했어요. 잠시 후 다시 눌러 주세요."; }
+    renderSheet(); renderMain();
+  }
+
+  /* ---------- 공통 ---------- */
+  var toastTimer;
+  function toast(t) { var el = $("#toast"); el.textContent = t; el.hidden = false; clearTimeout(toastTimer); toastTimer = setTimeout(function () { el.hidden = true; }, 2200); }
+  function renderHeader() {
+    var P = me();
+    $("#who").textContent = P ? P.dept + " · " + P.name : "";
+    $("#btn-setup").hidden = !(P && S.view === "app" && S.tab === "cal");
+    $("#tabs").hidden = S.view !== "app";
+    Array.prototype.forEach.call(document.querySelectorAll("#tabs button"), function (b) {
+      if (b.dataset.tab === S.tab) b.setAttribute("aria-current", "page"); else b.removeAttribute("aria-current");
+    });
+    $("#notice").innerHTML = S.mode === "local"
+      ? '<div class="banner-local">연결 설정(firebase-config.js)이 비어 있어서 이 기기에만 저장돼요.</div>' : "";
+  }
+  function renderMain() {
+    renderHeader();
+    if (S.view === "loading") return;
+    var h;
+    if (S.view === "code") h = codeHTML();
+    else if (S.view === "setup") h = setupHTML();
+    else if (S.tab === "pt") h = ptHTML();
+    else if (S.tab === "rest") h = restHTML();
+    else if (S.tab === "people") h = S.viewUid && S.members[S.viewUid] ? calHTML(S.viewUid) : peopleHTML();
+    else h = calHTML(S.uid);
+    $("#main").innerHTML = '<div class="stack">' + h + "</div>";
+  }
+  function render() { renderMain(); renderSheet(); }
+
+  document.addEventListener("click", function (ev) {
+    var t = ev.target.closest("button, .scrim"); if (!t) return;
+    var ds = t.dataset;
+    if (ds.date) { if (S.view === "app") openDay(ds.date); return; }
+    if (ds.tab) { S.tab = ds.tab; S.viewUid = null; renderMain(); window.scrollTo(0, 0); return; }
+    if (ds.person) { S.viewUid = ds.person; renderMain(); window.scrollTo(0, 0); return; }
+    if (ds.back) { S.viewUid = null; renderMain(); return; }
+    if (ds.rtab) { S.restSel = ds.rtab; renderMain(); return; }
+    if (ds.ptmeal) { S.pt.meal = ds.ptmeal; renderMain(); return; }
+    if (ds.ptrest) { S.pt.rest = ds.ptrest; renderMain(); return; }
+    if (ds.ptdel) { delPt(ds.ptdel); return; }
+    if (t.id === "btn-pt-save") { savePt(); return; }
+    if (ds.nav) { S.month = new Date(S.month.getFullYear(), S.month.getMonth() + Number(ds.nav), 1); renderMain(); return; }
+    if (ds.close) { closeSheet(); return; }
+    if (t.id === "btn-code") { submitCode(); return; }
+    if (ds.exp) { S.sheet = { k: "exp" }; S.err = ""; renderSheet(); return; }
+    if (ds.exprange) { S.exp = ds.exprange; renderSheet(); return; }
+    if (t.id === "btn-export") { doExport(); return; }
+    if (ds.rmgr) { S.sheet = { k: "rmgr" }; S.err = ""; renderSheet(); return; }
+    if (ds.rtoggle) { toggleRest(ds.rtoggle); return; }
+    if (ds.rtype) { S.rform.coupon = ds.rtype === "coupon"; renderSheet(); return; }
+    if (ds.rview) { S.restSel = ds.rview; closeSheet(); renderMain(); return; }
+    if (t.id === "btn-add-rest") { addRest(); return; }
+    if (ds.rest) { S.draft[ds.meal].rest = ds.rest; S.err = ""; renderSheet(); return; }
+    if (ds.save) { saveMeal(ds.save); return; }
+    if (ds.del) { delMeal(ds.del); return; }
+    if (ds.pay) { S.sheet = { k: "pay", id: ds.pay }; S.err = ""; renderSheet(); return; }
+    if (ds.base) { S.sheet = { k: "base", id: ds.base }; S.err = ""; renderSheet(); return; }
+    if (ds.delpay) { delPay(ds.delpay); return; }
+    if (ds.preset) { applyPreset(ds.preset); return; }
+    if (t.id === "btn-save-pay") { savePay(); return; }
+    if (t.id === "btn-save-base") { saveBase(); return; }
+    if (t.id === "btn-save-setup") { saveSetup(); return; }
+    if (t.id === "btn-cancel-setup") { S.view = "app"; S.canCancelSetup = false; renderMain(); return; }
+    if (t.id === "btn-setup") { S.view = "setup"; S.canCancelSetup = true; renderMain(); return; }
+  });
+  document.addEventListener("input", function (ev) {
+    var t = ev.target;
+    if (t.id === "rn-name") { S.rform.name = t.value; return; }
+    if (t.id === "rn-open") { S.rform.open = t.value; return; }
+    if (t.id === "pt-name") { S.pt.name = t.value; return; }
+    if (t.id === "pt-amt") { S.pt.amount = t.value; return; }
+    if (t.id && t.id.indexOf("amt-") === 0) {
+      S.draft[t.dataset.meal].amount = t.value;
+      var hint = t.parentNode.querySelector(".hint"); if (hint) hint.remove();
+      if (Number(t.value) > LIMIT) { var h = document.createElement("p"); h.className = "hint warn"; h.textContent = "식사 금액은 10,000원 이하로 부탁드려요."; t.parentNode.appendChild(h); }
+    }
+  });
+  document.addEventListener("change", function (ev) {
+    if (ev.target.id === "leave-toggle") toggleLeave(ev.target.checked);
+    if (ev.target.id === "pt-date" && ev.target.value) { S.pt.date = ev.target.value; renderMain(); }
+  });
+  document.addEventListener("keydown", function (ev) { if (ev.key === "Escape" && S.sheet) closeSheet(); });
+
+  /* ---------- 시작 ---------- */
+  // 처음 실행할 때 식당 잔액을 채우는 값입니다(기존 엑셀 기준). 식당 탭의 '기준 잔액 고치기'에서 언제든 바꿀 수 있어요.
+  var SEED = {
+    chicken: { opening: 17, openingDate: "2026-12-07" }, subway: { opening: -1343300, openingDate: "2026-12-08" },
+    seoul: { opening: 195000, openingDate: "2026-12-07" }, ssada: { opening: 43500, openingDate: "2026-12-07" },
+    bon: { opening: -899300, openingDate: "2026-12-07" }, jeongseong: { opening: 430000, openingDate: "2026-12-07" },
+    kuni: { opening: 421000, openingDate: "2026-12-07" }, ilbunji: { opening: 440000, openingDate: "2026-12-07" },
+    mimong: { opening: 49500, openingDate: "2026-12-07" }
+  };
+  function blobDownloader() {
+    return { save: function (o) {
+      var url = URL.createObjectURL(o.data), a = document.createElement("a");
+      a.href = url; a.download = o.filename; document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(function () { URL.revokeObjectURL(url); }, 4000);
+      return Promise.resolve({ status: "saved" });
+    } };
+  }
+  function startLocal() {
+    S.mode = "local"; S.uid = "local"; S.dl = blobDownloader();
+    var d = lsRead(); S.members = d.members || {}; S.meals = d.meals || {}; S.rdocs = d.rdocs || {};
+    S.view = me() ? "app" : "setup"; render();
+  }
+  function softRender() {
+    if (S.view !== "app") return;
+    if (S.sheet) { renderHeader(); return; }
+    if (S.tab === "pt") { // 입력 중인 칸이 지워지지 않도록 목록만 새로 그려요
+      var c = $("#pt-list-card"); if (c) c.innerHTML = ptListHTML();
+      var dl = $("#pt-names"); if (dl) dl.innerHTML = ptNameOptions();
+      return;
+    }
+    renderMain();
+  }
+  function showError(msg) { $("#main").innerHTML = '<div class="card"><p class="err">' + esc(msg) + '</p><div class="row" style="margin-top:12px"><button class="primary" onclick="location.reload()">다시 시도</button></div></div>'; }
+  function codeHTML() {
+    return '<div class="card" style="display:flex;flex-direction:column;gap:14px"><h2 style="font-size:17px">가입 코드를 입력하세요</h2>' +
+      '<p class="hint">담당자에게 받은 코드를 처음 한 번만 입력하면 돼요.</p>' +
+      '<div class="field"><label for="f-code">가입 코드</label><input type="text" id="f-code" autocomplete="off" autocapitalize="off"></div>' +
+      '<p class="err" id="code-err"></p><div class="row"><button class="primary" id="btn-code">확인</button></div></div>';
+  }
+  async function submitCode() {
+    var c = $("#f-code").value.trim();
+    if (!c) { $("#code-err").textContent = "코드를 입력해 주세요."; return; }
+    try { await db.doc("access/" + S.uid).set({ code: c }); } catch (e) { $("#code-err").textContent = "코드가 맞지 않아요. 다시 확인해 주세요."; return; }
+    begin();
+  }
+  function seedRests() {
+    BUILTIN.filter(function (b) { return !b.special; }).forEach(function (b) {
+      var sd = SEED[b.id] || {};
+      db.doc("restaurants/" + b.id).set({ name: b.n, opening: sd.opening == null ? null : sd.opening, openingDate: sd.openingDate || "", payments: [] }).catch(function () {});
+    });
+  }
+  function onErr() { if (S.view === "loading" || S.view === "code") showError("연결하지 못했어요. 인터넷 연결을 확인하고 다시 열어 주세요."); }
+  function begin() {
+    S.mode = "cloud"; S.dl = blobDownloader();
+    var seeded = false, first = true;
+    db.collection("meals").onSnapshot(function (snap) {
+      var m = {}; snap.docs.forEach(function (d) { m[d.id] = d.data(); });
+      S.meals = m; softRender();
+    }, onErr);
+    db.collection("restaurants").onSnapshot(function (snap) {
+      var r = {}; snap.docs.forEach(function (d) { r[d.id] = d.data(); });
+      S.rdocs = r;
+      if (snap.empty && !snap.metadata.fromCache && !seeded) { seeded = true; seedRests(); }
+      softRender();
+    }, onErr);
+    db.collection("members").onSnapshot(function (snap) {
+      var m = {}; snap.docs.forEach(function (d) { m[d.id] = d.data(); });
+      S.members = m;
+      if (first) { first = false; S.view = me() ? "app" : "setup"; render(); } else softRender();
+    }, onErr);
+  }
+  async function start() {
+    if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(function () {});
+    var cfg = window.FIREBASE_CONFIG;
+    if (!cfg || !cfg.apiKey) { startLocal(); return; }
+    if (!window.firebase) { showError("앱을 불러오지 못했어요. 인터넷 연결을 확인해 주세요."); return; }
+    var slow = setTimeout(function () { if (S.view === "loading") $("#main").innerHTML = '<div class="card"><p class="empty">연결이 늦어지고 있어요. 잠시만 기다려 주세요.</p></div>'; }, 10000);
+    try {
+      firebase.initializeApp(cfg);
+      db = firebase.firestore();
+      var cred = await firebase.auth().signInAnonymously();
+      S.uid = cred.user.uid;
+      var acc = await db.doc("access/" + S.uid).get();
+      clearTimeout(slow);
+      if (!acc.exists) { S.view = "code"; renderMain(); return; }
+      begin();
+    } catch (e) { clearTimeout(slow); showError("연결하지 못했어요. 인터넷 연결을 확인하고 다시 열어 주세요."); }
+  }
+  start();
+})();
+</script>
+</body></html>
