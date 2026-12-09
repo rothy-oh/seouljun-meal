@@ -192,7 +192,7 @@ input[type=text], input[type=number], input[type=date], select {
       <h1>식사 장부</h1>
       <div class="who" id="who">&nbsp;</div>
     </div>
-    <button class="ghost" id="btn-setup" hidden>근무시간 설정</button>
+    <div class="row"><button class="ghost" id="btn-link" hidden>기기 연결</button><button class="ghost" id="btn-setup" hidden>근무시간 설정</button></div>
   </div>
   <div id="notice"></div>
   <div id="main"><div class="card"><p class="empty">불러오는 중이에요…</p></div></div>
@@ -266,7 +266,7 @@ input[type=text], input[type=number], input[type=date], select {
     pt: { date: today, meal: "lunch", rest: "", name: "", amount: "" },   // 입원환자 대리 입력 폼
     sheet: null, draft: {}, err: "", canCancelSetup: false
   };
-  var db = null;
+  var db = null, authUid = null;
 
   /* ---------- 저장소: 로그인 상태면 공유 DB, 아니면 이 기기에만 저장 ---------- */
   var LS = "meal-ledger-v2";
@@ -535,6 +535,7 @@ input[type=text], input[type=number], input[type=date], select {
     }).join("");
     return '<div class="card" style="display:flex;flex-direction:column;gap:16px">' +
       "<h2>" + (me() ? "근무시간 수정" : "처음 한 번만 설정해요") + "</h2>" +
+      (me() || S.mode !== "cloud" ? "" : '<button class="chip" data-linkopen="1">이미 다른 기기에서 쓰고 있어요 → 기기 연결</button>') +
       '<div class="field"><label for="f-name">이름</label><input type="text" id="f-name" autocomplete="name" value="' + esc(p.name || S.userName) + '"></div>' +
       '<div class="field"><label for="f-dept">부서</label><select id="f-dept"><option value="">선택하세요</option>' +
       DEPTS.map(function (d) { return '<option' + (p.dept === d ? " selected" : "") + ">" + d + "</option>"; }).join("") + "</select></div>" +
@@ -598,6 +599,8 @@ input[type=text], input[type=number], input[type=date], select {
         '<div class="field"><label for="pay-date">결제한 날짜</label><input type="date" id="pay-date" value="' + today + '"></div>' +
         '<div class="field"><label for="pay-amt">' + (r.coupon ? "쿠폰 수 (장)" : "결제 금액 (원)") + '</label><input type="number" inputmode="numeric" id="pay-amt" placeholder="' + (r.coupon ? "예: 110" : "예: 600000") + '"></div>' +
         '<div class="row"><button class="primary" id="btn-save-pay">저장</button></div>');
+    } else if (sh.k === "link") {
+      html = linkHTML();
     } else if (sh.k === "exp") {
       html = expHTML();
     } else if (sh.k === "rmgr") {
@@ -784,6 +787,42 @@ input[type=text], input[type=number], input[type=date], select {
     renderSheet(); renderMain();
   }
 
+  /* ---------- 기기 연결 (폰·컴퓨터를 같은 사람으로 묶기) ---------- */
+  function genLinkCode() {
+    var a = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789", r = new Uint32Array(6), c = "";
+    crypto.getRandomValues(r);
+    for (var i = 0; i < 6; i++) c += a[r[i] % a.length];
+    return c;
+  }
+  function linkHTML() {
+    var make = me()
+      ? '<div class="meal"><h3>① 새 기기에서 쓰고 싶어요</h3><p class="hint">이미 설정한 이 기기에서 코드를 만들고, 새 기기에서 앱을 열어 ②에 코드를 입력하세요. 코드는 10분 동안만 쓸 수 있어요.</p>' +
+        (S.linkCode ? '<div class="big" style="text-align:center;letter-spacing:.25em">' + esc(S.linkCode) + "</div>" : "") +
+        '<div class="row"><button class="primary" id="btn-make-link">' + (S.linkCode ? "새 코드 만들기" : "코드 만들기") + "</button></div></div>"
+      : "";
+    return shell("기기 연결", make +
+      '<div class="meal"><h3>' + (me() ? "②" : "") + ' 다른 기기의 코드를 입력할게요</h3><p class="hint">이미 쓰던 기기(폰 등)에서 만든 코드를 입력하면, 이 기기가 같은 사람으로 연결돼요.</p>' +
+      '<div class="field"><label for="link-in">연결 코드 (6자리)</label><input type="text" id="link-in" maxlength="6" autocomplete="off" autocapitalize="characters"></div>' +
+      '<div class="row"><button class="primary" id="btn-use-link">연결</button></div></div>');
+  }
+  async function makeLink() {
+    var code = genLinkCode();
+    try { await db.doc("linkcodes/" + code).set({ mid: S.uid, exp: Date.now() + 600000, by: authUid }); S.linkCode = code; S.err = ""; }
+    catch (e) { S.err = "코드를 만들지 못했어요. 잠시 후 다시 눌러 주세요."; }
+    renderSheet();
+  }
+  async function useLink() {
+    var c = ($("#link-in").value || "").trim().toUpperCase();
+    if (c.length !== 6) { S.err = "6자리 코드를 입력해 주세요."; renderSheet(); return; }
+    try {
+      var d = await db.doc("linkcodes/" + c).get();
+      if (!d.exists || d.data().exp < Date.now()) { S.err = "코드가 없거나 시간이 지났어요. 연결할 기기에서 새 코드를 만들어 주세요."; renderSheet(); return; }
+      await db.doc("links/" + authUid).set({ mid: d.data().mid, at: Date.now() });
+      try { await db.doc("linkcodes/" + c).delete(); } catch (e2) {}
+      location.reload();
+    } catch (e) { S.err = "연결하지 못했어요. 잠시 후 다시 눌러 주세요."; renderSheet(); }
+  }
+
   /* ---------- 공통 ---------- */
   var toastTimer;
   function toast(t) { var el = $("#toast"); el.textContent = t; el.hidden = false; clearTimeout(toastTimer); toastTimer = setTimeout(function () { el.hidden = true; }, 2200); }
@@ -791,6 +830,7 @@ input[type=text], input[type=number], input[type=date], select {
     var P = me();
     $("#who").textContent = P ? P.dept + " · " + P.name : "";
     $("#btn-setup").hidden = !(P && S.view === "app" && S.tab === "cal");
+    $("#btn-link").hidden = !(S.mode === "cloud" && ((S.view === "app" && S.tab === "cal") || S.view === "setup"));
     $("#tabs").hidden = S.view !== "app";
     Array.prototype.forEach.call(document.querySelectorAll("#tabs button"), function (b) {
       if (b.dataset.tab === S.tab) b.setAttribute("aria-current", "page"); else b.removeAttribute("aria-current");
@@ -827,6 +867,9 @@ input[type=text], input[type=number], input[type=date], select {
     if (ds.nav) { S.month = new Date(S.month.getFullYear(), S.month.getMonth() + Number(ds.nav), 1); renderMain(); return; }
     if (ds.close) { closeSheet(); return; }
     if (t.id === "btn-code") { submitCode(); return; }
+    if (t.id === "btn-link" || ds.linkopen) { S.sheet = { k: "link" }; S.err = ""; S.linkCode = ""; renderSheet(); return; }
+    if (t.id === "btn-make-link") { makeLink(); return; }
+    if (t.id === "btn-use-link") { useLink(); return; }
     if (ds.exp) { S.sheet = { k: "exp" }; S.err = ""; renderSheet(); return; }
     if (ds.exprange) { S.exp = ds.exprange; renderSheet(); return; }
     if (t.id === "btn-export") { doExport(); return; }
@@ -908,8 +951,8 @@ input[type=text], input[type=number], input[type=date], select {
   async function submitCode() {
     var c = $("#f-code").value.trim();
     if (!c) { $("#code-err").textContent = "코드를 입력해 주세요."; return; }
-    try { await db.doc("access/" + S.uid).set({ code: c }); } catch (e) { $("#code-err").textContent = "코드가 맞지 않아요. 다시 확인해 주세요."; return; }
-    begin();
+    try { await db.doc("access/" + authUid).set({ code: c }); } catch (e) { $("#code-err").textContent = "코드가 맞지 않아요. 다시 확인해 주세요."; return; }
+    await enter();
   }
   function seedRests() {
     BUILTIN.filter(function (b) { return !b.special; }).forEach(function (b) {
@@ -918,6 +961,10 @@ input[type=text], input[type=number], input[type=date], select {
     });
   }
   function onErr() { if (S.view === "loading" || S.view === "code") showError("연결하지 못했어요. 인터넷 연결을 확인하고 다시 열어 주세요."); }
+  async function enter() { // 다른 기기와 연결돼 있으면 그 사람으로 들어가요
+    try { var lk = await db.doc("links/" + authUid).get(); if (lk.exists && lk.data().mid) S.uid = lk.data().mid; } catch (e) {}
+    begin();
+  }
   function begin() {
     S.mode = "cloud"; S.dl = blobDownloader();
     var seeded = false, first = true;
@@ -947,11 +994,11 @@ input[type=text], input[type=number], input[type=date], select {
       firebase.initializeApp(cfg);
       db = firebase.firestore();
       var cred = await firebase.auth().signInAnonymously();
-      S.uid = cred.user.uid;
-      var acc = await db.doc("access/" + S.uid).get();
+      authUid = cred.user.uid; S.uid = authUid;
+      var acc = await db.doc("access/" + authUid).get();
       clearTimeout(slow);
       if (!acc.exists) { S.view = "code"; renderMain(); return; }
-      begin();
+      await enter();
     } catch (e) { clearTimeout(slow); showError("연결하지 못했어요. 인터넷 연결을 확인하고 다시 열어 주세요."); }
   }
   start();
