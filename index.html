@@ -70,7 +70,7 @@ h1, h2, h3 { margin: 0; text-wrap: balance; }
 .monthbar { display: flex; align-items: center; justify-content: space-between; margin-bottom: 10px; }
 .monthbar h2 { font-size: 17px; font-weight: 700; }
 .nav { width: 40px; height: 40px; border-radius: 10px; border: 1px solid var(--line); background: var(--surface); font-size: 18px; }
-.grid { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 4px; }
+.grid { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 3px; }
 .dow { text-align: center; font-size: 12px; color: var(--muted); padding-bottom: 4px; }
 .day {
   min-height: 64px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface);
@@ -81,11 +81,15 @@ h1, h2, h3 { margin: 0; text-wrap: balance; }
 .day.today .n { color: var(--accent); font-weight: 700; }
 .day.leave { background: var(--off); }
 .day.blank { border: 0; background: none; pointer-events: none; }
-.pills { display: flex; flex-direction: column; gap: 2px; width: 100%; padding: 0 2px; }
+.pills { display: flex; flex-direction: column; gap: 2px; width: 100%; padding: 0 1px; min-width: 0; }
 .pill {
-  font-size: 11px; line-height: 1; padding: 4px 0; border-radius: 6px; text-align: center; font-weight: 700;
+  font-size: 10px; line-height: 1.2; padding: 5px 1px; border-radius: 6px; text-align: center; font-weight: 700;
   border: 1px solid var(--line); color: var(--muted); background: var(--surface);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0;
 }
+.pill.ph { visibility: hidden; }
+.pill.done { white-space: normal; word-break: break-all; font-size: 9.5px; line-height: 1.15; padding: 4px 1px; }
+.legend .pill.done { white-space: nowrap; }
 .pill.done { background: var(--ok-bg); color: var(--ok); border-color: transparent; }
 .pill.miss { background: var(--miss); color: #fff; border-color: transparent; }
 .pill.pend { border-color: var(--accent); color: var(--accent); }
@@ -93,7 +97,7 @@ h1, h2, h3 { margin: 0; text-wrap: balance; }
 .leave-tag { font-size: 11px; color: var(--muted); margin-top: 6px; }
 .legend { display: flex; flex-wrap: wrap; gap: 6px 14px; margin-top: 12px; font-size: 12px; color: var(--muted); }
 .legend span { display: inline-flex; align-items: center; gap: 6px; }
-.legend .pill { width: 28px; font-style: normal; }
+.legend .pill { min-width: 48px; padding: 4px 6px; font-style: normal; }
 
 .sec-title { font-size: 14px; font-weight: 700; margin-bottom: 8px; }
 .chips { display: flex; flex-wrap: wrap; gap: 6px; }
@@ -329,11 +333,10 @@ input[type=text], input[type=number], input[type=date], select {
   /* ---------- 화면: 달력 ---------- */
   function pillHTML(uid, date, meal) {
     var st = state(uid, date, meal);
-    if (!st) return "";
+    if (!st) return meal === "lunch" && state(uid, date, "dinner") ? '<span class="pill ph">.</span>' : "";   // 저녁만 있는 날도 저녁 칸이 아래에 오도록 자리만 잡아 둠
     var e = mget(uid, date, meal);
-    var lbl = meal === "lunch" ? "점" : "저";
-    var mark = st === "done" ? (e.special ? "특" : "✓") : st === "miss" ? "!" : "";
-    return '<span class="pill ' + st + '">' + lbl + mark + "</span>";
+    var lbl = st === "done" ? e.rest : (meal === "lunch" ? "점심" : "저녁") + (st === "miss" ? "!" : "");
+    return '<span class="pill ' + st + '">' + esc(lbl) + "</span>";
   }
   function stText(uid, k, meal) { var s = state(uid, k, meal); return s === "done" ? "입력함" : s === "miss" ? "입력 안 함" : s === "pend" ? "예정" : "해당 없음"; }
 
@@ -366,7 +369,7 @@ input[type=text], input[type=number], input[type=date], select {
     return back + status +
       '<div class="card"><div class="monthbar"><button class="nav" data-nav="-1" aria-label="이전 달">‹</button><h2>' + y + "년 " + (m + 1) + '월</h2><button class="nav" data-nav="1" aria-label="다음 달">›</button></div>' +
       '<div class="grid">' + cells + "</div>" +
-      '<div class="legend"><span><i class="pill done">점✓</i>입력함</span><span><i class="pill done">저특</i>특식</span><span><i class="pill miss">저!</i>입력 안 함</span><span><i class="pill pend">점</i>오늘·앞으로</span></div></div>' +
+      '<div class="legend"><span><i class="pill done">식당명</i>입력함</span><span><i class="pill miss">저녁!</i>입력 안 함</span><span><i class="pill pend">점심</i>오늘·앞으로</span></div></div>' +
       chips + summaryHTML(uid, own);
   }
 
