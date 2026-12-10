@@ -118,6 +118,8 @@ h1, h2, h3 { margin: 0; text-wrap: balance; }
 /* 동료 목록 */
 .person { width: 100%; display: flex; align-items: center; justify-content: space-between; gap: 10px; text-align: left; background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; }
 .person .nm { font-weight: 500; }
+.grp { margin-top: 14px; }
+.grp-h { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 13px; font-weight: 700; color: var(--muted); margin: 0 2px 6px; }
 .person .dp { font-size: 12px; color: var(--muted); }
 .badge { font-size: 12px; font-weight: 700; padding: 3px 10px; border-radius: 999px; white-space: nowrap; }
 .badge.miss { background: var(--miss); color: #fff; }
@@ -205,7 +207,6 @@ input[type=text], input[type=number], input[type=date], select {
   <button data-tab="cal">내 달력</button>
   <button data-tab="rest">식당</button>
   <button data-tab="people">동료</button>
-  <button data-tab="pt">입원환자</button>
 </nav>
 <div id="layer"></div>
 <div id="toast" hidden></div>
@@ -273,16 +274,56 @@ input[type=text], input[type=number], input[type=date], select {
   var db = null, authUid = null;
   // 읽기 횟수를 아끼기 위해 앱을 열 때는 "지난달 1일 이후" 기록만 실시간으로 읽어요. 더 오래된 달은 달력을 넘길 때 한 번만 불러와요.
   var winStart = ymd(new Date(now.getFullYear(), now.getMonth() - 1, 1));
-  S.live = {}; S.arch = {}; S.loaded = {}; S.proxy = false;   // proxy: 공용 컴퓨터에서 다른 사람 대신 입력하는 중
+  S.mmLive = {}; S.mmArch = {}; S.loaded = {}; S.proxy = false;   // proxy: 공용 컴퓨터에서 다른 사람 대신 입력하는 중
+  var winMonth = ymd(new Date(now.getFullYear(), now.getMonth() - 1, 1)).slice(0, 7);
   function mkey(d) { return d.getFullYear() + "-" + pad(d.getMonth() + 1); }
-  function pendingMonth() { var k = mkey(S.month); return S.mode === "cloud" && k + "-01" < winStart && S.loaded[k] !== true; }
-  function rebuildMeals() { S.meals = Object.assign({}, S.arch, S.live); }
+  function pendingMonth() { var k = mkey(S.month); return S.mode === "cloud" && k < winMonth && S.loaded[k] !== true; }
+  /* 저장 모양: 한 끼마다 문서 하나가 아니라, "사람 한 명의 한 달" 문서 하나(mm/<uid>_<YYYY-MM>)에 모아요. 입원환자는 "하루" 문서(mm/pt_<날짜>).
+     그래서 앱을 열 때 읽는 문서 수가 (사람 수 × 개월 수)로 확 줄어요. 한 끼 항목의 이름은 l09(점심 9일) · d09(저녁 9일), 입원환자는 l_이름 · d_이름 이에요. */
+  var DOCK = /[.\/\[\]~*]/g;
+  function mmDocId(m) { return m.uid === "pt" ? "pt_" + m.date : m.uid + "_" + m.date.slice(0, 7); }
+  function mmKey(m) { var L = m.meal === "lunch" ? "l" : "d"; return m.uid === "pt" ? L + "_" + m.name.replace(DOCK, "_") : L + m.date.slice(8, 10); }
+  function mmPack(m) { var e = { r: m.rest, a: m.amount || 0, c: m.coupon || 0, s: m.special ? 1 : 0, t: m.at || 0 }; if (m.by) e.b = m.by; if (m.byName) e.bn = m.byName; if (m.uid === "pt") e.n = m.name; return e; }
+  function mmBase(m) { return m.uid === "pt" ? { uid: "pt", date: m.date, month: m.date.slice(0, 7) } : { uid: m.uid, name: m.name, dept: m.dept, month: m.date.slice(0, 7) }; }
+  // 묶음 문서들 → 예전처럼 "식사 한 끼 = 한 줄" 목록(화면 코드는 그대로 써요)
+  function flattenDocs(docs) {
+    var byName = {};
+    Object.keys(S.members).forEach(function (u) { var n = S.members[u].name; (byName[n] = byName[n] || []).push(u); });
+    var list = Object.keys(docs).map(function (id) { return docs[id]; });
+    list.sort(function (a, b) { return (String(a.uid).indexOf("x_") === 0 ? 0 : 1) - (String(b.uid).indexOf("x_") === 0 ? 0 : 1); });   // 엑셀에서 가져온 기록을 먼저 놓고, 앱에서 입력한 기록이 덮어써요
+    var out = {};
+    list.forEach(function (doc) {
+      var isPt = doc.uid === "pt", legacy = String(doc.uid).indexOf("x_") === 0, uid = doc.uid;
+      if (legacy) {   // 가져온 기록은 이름이 같은 앱 사용자의 기록으로 이어 붙여요
+        var c = byName[doc.name] || [], hit = c.filter(function (u) { return S.members[u].dept === doc.dept; });
+        uid = hit.length ? hit[0] : (c.length === 1 ? c[0] : doc.uid);
+      }
+      Object.keys(doc.e || {}).forEach(function (k) {
+        var e = doc.e[k], meal = k.charAt(0) === "l" ? "lunch" : "dinner", date = isPt ? doc.date : doc.month + "-" + k.slice(1), name = isPt ? e.n : doc.name;
+        var m = { uid: uid, name: name, dept: isPt ? "입원환자" : (S.members[uid] ? S.members[uid].dept : doc.dept), date: date, meal: meal, rest: e.r, amount: e.a || 0, coupon: e.c || 0, special: e.s ? 1 : 0, at: e.t || 0 };
+        if (e.b) m.by = e.b; if (e.bn && e.bn !== "엑셀") m.byName = e.bn; if (legacy) m.src = "x";
+        out[isPt ? ptKey(date, meal, name) : uid + "_" + date + "_" + meal] = m;
+      });
+    });
+    return out;
+  }
+  function rebuildMeals() { S.meals = flattenDocs(Object.assign({}, S.mmArch, S.mmLive)); }
+  // 저장에 성공한 한 끼를 화면용 문서에도 바로 반영(서버 응답을 기다리지 않고 보이게)
+  function localApply(m, add) {
+    function touch(id, key, base) {
+      var map = m.date.slice(0, 7) >= winMonth ? S.mmLive : S.mmArch, doc = map[id] ? JSON.parse(JSON.stringify(map[id])) : (add && base ? Object.assign(base, { e: {} }) : null);
+      if (!doc) return; doc.e = doc.e || {}; if (add) doc.e[key] = mmPack(m); else delete doc.e[key]; map[id] = doc;
+    }
+    touch(mmDocId(m), mmKey(m), mmBase(m));
+    if (!add && m.src === "x") touch("x_" + m.name + "_" + m.date.slice(0, 7), mmKey(m), null);
+    rebuildMeals();
+  }
   async function loadMonth(k) {
     if (S.loaded[k] === true || S.loaded[k] === "loading") return;
     S.loaded[k] = "loading";
     try {
-      var snap = await db.collection("meals").where("date", ">=", k + "-01").where("date", "<=", k + "-31").get();
-      snap.docs.forEach(function (d) { S.arch[d.id] = d.data(); });
+      var snap = await db.collection("mm").where("month", "==", k).get();
+      snap.docs.forEach(function (d) { S.mmArch[d.id] = d.data(); });
       S.loaded[k] = true; rebuildMeals();
     } catch (e) { S.loaded[k] = "err"; }
     if (S.view === "app" && !S.sheet) renderMain();
@@ -307,12 +348,13 @@ input[type=text], input[type=number], input[type=date], select {
       S.members[uid] = doc; lsWrite();
     },
     putMeal: async function (id, m) {
-      if (S.mode === "cloud") await mealTx(id, m);
-      S.meals[id] = m; (m.date >= winStart ? S.live : S.arch)[id] = m; lsWrite();
+      if (S.mode === "cloud") { await mealTx(m, true); localApply(m, true); }
+      else { S.meals[id] = m; lsWrite(); }
     },
     delMeal: async function (id) {
-      if (S.mode === "cloud") await mealTx(id, null);
-      delete S.meals[id]; delete S.live[id]; delete S.arch[id]; lsWrite();
+      var m = S.meals[id]; if (!m) return;
+      if (S.mode === "cloud") { await mealTx(m, false); localApply(m, false); }
+      else { delete S.meals[id]; lsWrite(); }
     },
     putRest: async function (id, d) {
       var keep = S.rdocs[id] && S.rdocs[id].used;
@@ -322,22 +364,27 @@ input[type=text], input[type=number], input[type=date], select {
   };
 
   // 식사를 저장하거나 지울 때, 그 식당의 "누적 사용량"(기준일 이후)을 같이 고쳐요. 그래서 남은 금액을 계산할 때 옛 기록을 읽지 않아도 돼요.
-  async function mealTx(id, nm) {
-    var ref = db.doc("meals/" + id), FV = firebase.firestore.FieldValue;
+  async function mealTx(m, add) {
+    var ref = db.doc("mm/" + mmDocId(m)), key = mmKey(m), FV = firebase.firestore.FieldValue;
+    var lref = (!add && m.src === "x") ? db.doc("mm/x_" + m.name + "_" + m.date.slice(0, 7)) : null;
     await db.runTransaction(async function (tx) {
-      var snap = await tx.get(ref), old = snap.exists ? snap.data() : null, delta = {}, names = {};
-      function add(m, sign) {
-        if (!m || m.special) return;
-        var r = restByName(m.rest); if (!r) return;
-        var bd = (S.rdocs[r.id] && S.rdocs[r.id].openingDate) || "";
-        if (!(m.date > bd)) return;
-        delta[r.id] = (delta[r.id] || 0) + sign * (r.coupon ? (m.coupon || 1) : (m.amount || 0));
+      var snap = await tx.get(ref), oldE = snap.exists && snap.data().e ? snap.data().e[key] : null;
+      var lsnap = lref ? await tx.get(lref) : null, delta = {};
+      function addD(e, sign) {
+        if (!e || e.s) return; var r = restByName(e.r); if (!r || r.special) return;
+        var bd = (S.rdocs[r.id] && S.rdocs[r.id].openingDate) || ""; if (!(m.date > bd)) return;
+        delta[r.id] = (delta[r.id] || 0) + sign * (r.coupon ? (e.c || 1) : (e.a || 0));
       }
-      add(old, -1); add(nm, 1);
+      addD(oldE, -1); if (add) addD(mmPack(m), 1);
       var ids = Object.keys(delta).filter(function (k) { return delta[k] !== 0; }), rsnaps = {};
       for (var i = 0; i < ids.length; i++) rsnaps[ids[i]] = await tx.get(db.doc("restaurants/" + ids[i]));
       ids.forEach(function (k) { if (rsnaps[k].exists && rsnaps[k].data().used != null) tx.update(db.doc("restaurants/" + k), { used: FV.increment(delta[k]) }); });
-      if (nm) tx.set(ref, nm); else tx.delete(ref);
+      if (add) tx.set(ref, Object.assign(mmBase(m), { e: (function () { var o = {}; o[key] = mmPack(m); return o; })() }), { merge: true });
+      else {
+        var del = {}; del[key] = FV.delete();
+        if (snap.exists) tx.set(ref, { e: del }, { merge: true });
+        if (lsnap && lsnap.exists) tx.set(lref, { e: del }, { merge: true });
+      }
     });
   }
   // 이전 버전에서 만든 식당에는 누적 사용량이 없어서, 처음 한 번만 계산해 채워 넣어요.
@@ -347,9 +394,11 @@ input[type=text], input[type=number], input[type=date], select {
     try {
       var dates = need.map(function (id) { return S.rdocs[id].openingDate; }).filter(Boolean).sort(), sums = {};
       if (dates.length) {
-        var snap = await db.collection("meals").where("date", ">", dates[0]).get();
-        snap.docs.forEach(function (d) {
-          var m = d.data(); if (m.special) return; var r = restByName(m.rest); if (!r) return;
+        var snap = await db.collection("mm").where("month", ">=", dates[0].slice(0, 7)).get(), dm = {};
+        snap.docs.forEach(function (d) { dm[d.id] = d.data(); });
+        var fm = flattenDocs(dm);
+        Object.keys(fm).forEach(function (k) {
+          var m = fm[k]; if (m.special) return; var r = restByName(m.rest); if (!r) return;
           var bd = (S.rdocs[r.id] && S.rdocs[r.id].openingDate) || ""; if (!(m.date > bd)) return;
           sums[r.id] = (sums[r.id] || 0) + (r.coupon ? (m.coupon || 1) : (m.amount || 0));
         });
@@ -364,8 +413,10 @@ input[type=text], input[type=number], input[type=date], select {
   }
   async function recomputeUsed(id, date) {
     var r = restById(id), sum = 0;
-    var snap = await db.collection("meals").where("date", ">", date).get();
-    snap.docs.forEach(function (d) { var m = d.data(); if (m.rest === r.n && !m.special) sum += r.coupon ? (m.coupon || 1) : (m.amount || 0); });
+    var snap = await db.collection("mm").where("month", ">=", date.slice(0, 7)).get(), dm = {};
+    snap.docs.forEach(function (d) { dm[d.id] = d.data(); });
+    var fm = flattenDocs(dm);
+    Object.keys(fm).forEach(function (k) { var m = fm[k]; if (m.rest === r.n && !m.special && m.date > date) sum += r.coupon ? (m.coupon || 1) : (m.amount || 0); });
     await db.doc("restaurants/" + id).set({ used: sum }, { merge: true });
     if (S.rdocs[id]) S.rdocs[id].used = sum;
   }
@@ -478,11 +529,23 @@ input[type=text], input[type=number], input[type=date], select {
     var status = pending
       ? '<div class="status miss"><b>' + pending + "명</b> 입력하지 않은 식사가 있어요</div>"
       : '<div class="status ok"><b>✓</b> 모두 빠짐없이 입력했어요</div>';
-    var rows = list.map(function (x) {
-      return '<button class="person" data-person="' + esc(x.uid) + '"><span><span class="nm">' + esc(x.P.name) + (x.uid === S.uid ? " (나)" : "") + '</span><br><span class="dp">' + esc(x.P.dept) + "</span></span>" +
+    function personRow(x) {
+      return '<button class="person" data-person="' + esc(x.uid) + '"><span><span class="nm">' + esc(x.P.name) + (x.uid === S.uid ? " (나)" : "") + "</span></span>" +
         (x.miss ? '<span class="badge miss">' + x.miss + "건 입력 안 함</span>" : '<span class="badge ok">✓ 빠짐없음</span>') + "</button>";
+    }
+    // 부서별로 묶어요(정해 둔 부서 순서대로, 그 밖의 부서는 뒤에)
+    var order = DEPTS.slice();
+    list.forEach(function (x) { if (order.indexOf(x.P.dept) < 0) order.push(x.P.dept); });
+    var groups = order.map(function (d) {
+      var g = list.filter(function (x) { return x.P.dept === d; });
+      if (!g.length) return "";
+      var miss = g.filter(function (x) { return x.miss > 0; }).length;
+      return '<div class="grp"><div class="grp-h"><span>' + esc(d) + " · " + g.length + "명</span>" + (miss ? '<span class="badge miss">' + miss + "명 입력 안 함</span>" : "") + '</div><div class="stack">' + g.map(personRow).join("") + "</div></div>";
     }).join("");
-    return status + '<div class="stack">' + (rows || '<p class="empty">아직 등록한 사람이 없어요.</p>') + "</div>" +
+    var ptToday = Object.keys(S.meals).filter(function (k) { var m = S.meals[k]; return m.uid === "pt" && m.date === today; }).length;
+    var ptGroup = '<div class="grp"><div class="grp-h"><span>입원환자</span></div><div class="stack"><button class="person" data-ptopen="1"><span><span class="nm">입원환자 식사 입력</span><br><span class="dp">환자 이름을 넣어 직원이 대신 입력해요</span></span>' +
+      '<span class="badge ' + (ptToday ? "ok" : "") + '">오늘 ' + ptToday + "건</span></button></div></div>";
+    return status + (groups || '<p class="empty">아직 등록한 사람이 없어요.</p>') + ptGroup +
       '<div class="row" style="margin-top:12px"><button class="ghost" data-addp="1">＋ 사람 추가 (앱을 안 쓰는 사람)</button></div>' +
       '<p class="hint">이름을 누르면 그 사람의 달력을 볼 수 있고, 거기서 대신 입력할 수 있어요. 최근 두 달 기준이에요.</p>';
   }
@@ -585,7 +648,7 @@ input[type=text], input[type=number], input[type=date], select {
         return "<tr><td>" + shortDate(p.date) + '</td><td>' + amt(r, p.amount) + ' <button class="xbtn" data-delpay="' + id + ":" + p.id + '" aria-label="결제 삭제">삭제</button></td></tr>';
       }).join("") + "</table></div>";
     }
-    return '<div class="rtabs" role="tablist">' + tabs + '<button class="chip" data-rmgr="1">＋ 식당 관리</button></div>' + (S.dl ? '<div style="display:flex;justify-content:flex-end"><button class="ghost" data-exp="1">엑셀로 내보내기</button></div>' : '') + head + who + log + pays;
+    return '<div class="rtabs" role="tablist">' + tabs + '<button class="chip" data-rmgr="1">＋ 식당 관리</button></div>' + (S.dl ? '<div style="display:flex;justify-content:flex-end;gap:8px;flex-wrap:wrap">' + (S.mode === "cloud" ? '<button class="ghost" data-imp="1">예전 기록 가져오기</button>' : "") + '<button class="ghost" data-exp="1">엑셀로 내보내기</button></div>' : '') + head + who + log + pays;
   }
 
   /* ---------- 화면: 입원환자 대리 입력 ---------- */
@@ -729,6 +792,8 @@ input[type=text], input[type=number], input[type=date], select {
       html = linkHTML();
     } else if (sh.k === "exp") {
       html = expHTML();
+    } else if (sh.k === "imp") {
+      html = impHTML();
     } else if (sh.k === "rmgr") {
       html = rmgrHTML();
     } else if (sh.k === "base") {
@@ -831,6 +896,56 @@ input[type=text], input[type=number], input[type=date], select {
       '<p class="hint">식당별 시트(일 자 · 부 서 · 이 름 · 점심 / 저녁 · 메 뉴 · 금액), 정산 요약, 전체 기록이 한 파일에 들어요. 월은 식당 탭에서 고른 달이에요.</p>' +
       '<div class="row"><button class="primary" id="btn-export">엑셀 파일 만들기</button></div>');
   }
+  function impHTML() {
+    var im = S.imp || {}, body;
+    if (im.done) {
+      body = '<p class="hint"><b>가져오기가 끝났어요.</b> 문서 ' + im.docs.length + '개(식사 ' + im.n + '건)를 저장했어요. 달력에서 지난 달로 넘기면 예전 기록이 보여요.</p><div class="row"><button class="primary" data-close="1">닫기</button></div>';
+    } else if (im.docs) {
+      body = '<div class="card" style="margin:0"><p style="margin:0 0 4px"><b>식사 ' + im.n + '건</b> (직원 ' + im.nStaff + '건 · 입원환자 ' + im.nPt + '건)</p>' +
+        '<p class="hint" style="margin:0">기간 ' + esc(im.from) + " ~ " + esc(im.to) + " · 문서 " + im.docs.length + '개</p></div>' +
+        '<p class="hint">같은 파일을 다시 가져와도 중복되지 않아요. 앱에서 이미 입력한 기록은 건드리지 않고, 식당 남은 금액에도 영향이 없어요.</p>' +
+        (im.busy ? '<p class="hint"><b>저장 중… ' + im.prog + " / " + im.docs.length + '</b> 창을 닫지 말아 주세요.</p>' : '<div class="row"><button class="primary" id="btn-import">가져오기 시작</button></div>');
+    } else {
+      body = '<div class="field"><label for="imp-file">가져올 파일</label><input type="file" id="imp-file" accept=".json,application/json"></div>' +
+        '<p class="hint">엑셀 기록을 정리해 둔 <b>import_history.json</b> 파일을 골라 주세요. 이 파일에는 이름이 들어 있어서 인터넷에 올리면 안 돼요. 고른 뒤에 건수를 확인하고 시작할 수 있어요.</p>';
+    }
+    return shell("예전 기록 가져오기", body);
+  }
+  async function readImportFile(f) {
+    S.err = "";
+    try {
+      var j = JSON.parse(await f.text());
+      if (!j || j.kind !== "meal-history" || !Array.isArray(j.docs)) throw new Error("kind");
+      var docs = [], n = 0, nS = 0, nP = 0, from = "9999", to = "0000";
+      j.docs.forEach(function (d) {
+        if (!d || typeof d.id !== "string" || !d.data || typeof d.data.e !== "object") return;
+        var staff = /^x_[^\/]+_\d{4}-\d{2}$/.test(d.id), pt = /^pt_\d{4}-\d{2}-\d{2}$/.test(d.id);
+        if (!staff && !pt) return;
+        var keys = Object.keys(d.data.e); if (!keys.length) return;
+        docs.push(d); n += keys.length;
+        if (staff) { nS += keys.length; keys.forEach(function (k) { var dt = d.data.month + "-" + k.slice(1, 3); if (dt < from) from = dt; if (dt > to) to = dt; }); }
+        else { nP += keys.length; var dp = d.id.slice(3); if (dp < from) from = dp; if (dp > to) to = dp; }
+      });
+      if (!docs.length) throw new Error("empty");
+      S.imp = { docs: docs, n: n, nStaff: nS, nPt: nP, from: from, to: to, busy: false, prog: 0, done: false };
+    } catch (e) { S.imp = null; S.err = "이 파일은 가져올 수 없어요. import_history.json 파일이 맞는지 확인해 주세요."; }
+    renderSheet();
+  }
+  async function doImport() {
+    var im = S.imp; if (!im || im.busy || im.done) return;
+    if (S.mode !== "cloud") { S.err = "공유 저장소에 연결된 상태에서만 가져올 수 있어요."; renderSheet(); return; }
+    im.busy = true; im.prog = 0; S.err = ""; renderSheet();
+    try {
+      for (var i = 0; i < im.docs.length; i += 400) {
+        var b = db.batch();
+        im.docs.slice(i, i + 400).forEach(function (d) { b.set(db.doc("mm/" + d.id), d.data, { merge: true }); });
+        await b.commit(); im.prog = Math.min(i + 400, im.docs.length); renderSheet();
+      }
+      im.done = true; im.busy = false;
+      S.mmArch = {}; S.loaded = {}; rebuildMeals();
+    } catch (e) { im.busy = false; S.err = "저장하지 못했어요(" + im.prog + "개까지 저장됨). 인터넷 연결을 확인하고 다시 눌러 주세요. 같은 파일을 다시 가져와도 괜찮아요."; }
+    renderSheet();
+  }
   async function doExport() {
     var X;
     try { X = await loadXLSX(); } catch (e) { S.err = "엑셀 도구를 불러오지 못했어요. 잠시 후 다시 눌러 주세요."; renderSheet(); return; }
@@ -838,7 +953,7 @@ input[type=text], input[type=number], input[type=date], select {
     var mo = { lunch: 0, dinner: 1 }, src = S.meals;
     if (S.mode === "cloud") {   // 최근 두 달보다 오래된 기록은 내보낼 때 한 번만 읽어요
       try {
-        if (all) { var sn = await db.collection("meals").get(); src = {}; sn.docs.forEach(function (d) { src[d.id] = d.data(); }); }
+        if (all) { var sn = await db.collection("mm").get(), dm = {}; sn.docs.forEach(function (d) { dm[d.id] = d.data(); }); src = flattenDocs(dm); }
         else if (pendingMonth()) { await loadMonth(mkey(S.month)); if (S.loaded[mkey(S.month)] !== true) throw new Error("load"); src = S.meals; }
       } catch (e) { S.err = "기록을 불러오지 못했어요. 인터넷 연결을 확인하고 다시 눌러 주세요."; renderSheet(); return; }
     }
@@ -977,9 +1092,8 @@ input[type=text], input[type=number], input[type=date], select {
     var h;
     if (S.view === "code") h = codeHTML();
     else if (S.view === "setup") h = setupHTML();
-    else if (S.tab === "pt") h = ptHTML();
     else if (S.tab === "rest") h = restHTML();
-    else if (S.tab === "people") h = S.viewUid && S.members[S.viewUid] ? calHTML(S.viewUid) : peopleHTML();
+    else if (S.tab === "people") h = S.ptOpen ? '<div class="card viewing"><div><div class="t">입원환자</div><div class="s">직원이 대신 입력하는 화면이에요</div></div><button class="ghost" data-ptclose="1">← 동료 목록</button></div>' + ptHTML() : S.viewUid && S.members[S.viewUid] ? calHTML(S.viewUid) : peopleHTML();
     else h = calHTML(S.uid);
     $("#main").innerHTML = '<div class="stack">' + h + "</div>";
   }
@@ -989,8 +1103,10 @@ input[type=text], input[type=number], input[type=date], select {
     var t = ev.target.closest("button, .scrim"); if (!t) return;
     var ds = t.dataset;
     if (ds.date) { if (S.view === "app") openDay(ds.date); return; }
-    if (ds.tab) { S.tab = ds.tab; S.viewUid = null; S.proxy = false; renderMain(); window.scrollTo(0, 0); return; }
+    if (ds.tab) { S.tab = ds.tab; S.viewUid = null; S.proxy = false; S.ptOpen = false; renderMain(); window.scrollTo(0, 0); return; }
     if (ds.person) { S.viewUid = ds.person; S.proxy = false; renderMain(); window.scrollTo(0, 0); return; }
+    if (ds.ptopen) { S.ptOpen = true; renderMain(); window.scrollTo(0, 0); return; }
+    if (ds.ptclose) { S.ptOpen = false; renderMain(); return; }
     if (ds.back) { S.viewUid = null; S.proxy = false; renderMain(); return; }
     if (ds.proxy) { S.proxy = ds.proxy === "1"; renderMain(); return; }
     if (ds.addp) { S.sheet = { k: "personform" }; S.err = ""; renderSheet(); return; }
@@ -1009,6 +1125,8 @@ input[type=text], input[type=number], input[type=date], select {
     if (t.id === "btn-make-link") { makeLink(); return; }
     if (t.id === "btn-use-link") { useLink(); return; }
     if (ds.exp) { S.sheet = { k: "exp" }; S.err = ""; renderSheet(); return; }
+    if (ds.imp) { S.sheet = { k: "imp" }; S.imp = null; S.err = ""; renderSheet(); return; }
+    if (t.id === "btn-import") { doImport(); return; }
     if (ds.exprange) { S.exp = ds.exprange; renderSheet(); return; }
     if (t.id === "btn-export") { doExport(); return; }
     if (ds.rmgr) { S.sheet = { k: "rmgr" }; S.err = ""; renderSheet(); return; }
@@ -1043,6 +1161,7 @@ input[type=text], input[type=number], input[type=date], select {
   });
   document.addEventListener("change", function (ev) {
     if (ev.target.id === "leave-toggle") toggleLeave(ev.target.checked);
+    if (ev.target.id === "imp-file" && ev.target.files && ev.target.files[0]) readImportFile(ev.target.files[0]);
     if (ev.target.id === "pt-date" && ev.target.value) { S.pt.date = ev.target.value; renderMain(); }
   });
   document.addEventListener("keydown", function (ev) { if (ev.key === "Escape" && S.sheet) closeSheet(); });
@@ -1072,7 +1191,7 @@ input[type=text], input[type=number], input[type=date], select {
   function softRender() {
     if (S.view !== "app") return;
     if (S.sheet) { renderHeader(); return; }
-    if (S.tab === "pt") { // 입력 중인 칸이 지워지지 않도록 목록만 새로 그려요
+    if (S.tab === "people" && S.ptOpen) { // 입력 중인 칸이 지워지지 않도록 목록만 새로 그려요
       var c = $("#pt-list-card"); if (c) c.innerHTML = ptListHTML();
       var dl = $("#pt-names"); if (dl) dl.innerHTML = ptNameOptions();
       return;
@@ -1103,13 +1222,29 @@ input[type=text], input[type=number], input[type=date], select {
     try { var lk = await db.doc("links/" + authUid).get(); if (lk.exists && lk.data().mid) S.uid = lk.data().mid; } catch (e) {}
     begin();
   }
+  // 예전 방식(식사 한 끼 = 문서 하나)으로 저장돼 있던 기록을 새 묶음 문서로 한 번만 옮겨요.
+  async function migrateLegacy() {
+    try { if (localStorage.getItem("mm1") === "1") return; } catch (e) {}
+    try {
+      var flag = await db.doc("meta/mm1").get();
+      if (!flag.exists) {
+        var snap = await db.collection("meals").get(), docs = {};
+        snap.docs.forEach(function (d) { var m = d.data(); if (!m || !m.date) return; var id = mmDocId(m); (docs[id] = docs[id] || Object.assign(mmBase(m), { e: {} })).e[mmKey(m)] = mmPack(m); });
+        var ids = Object.keys(docs);
+        for (var i = 0; i < ids.length; i += 400) { var b = db.batch(); ids.slice(i, i + 400).forEach(function (id) { b.set(db.doc("mm/" + id), docs[id], { merge: true }); }); await b.commit(); }
+        await db.doc("meta/mm1").set({ at: Date.now(), n: snap.size });
+      }
+      try { localStorage.setItem("mm1", "1"); } catch (e) {}
+    } catch (e) {}
+  }
   function begin() {
     S.mode = "cloud"; S.dl = blobDownloader();
     var seeded = false, first = true;
-    db.collection("meals").where("date", ">=", winStart).onSnapshot(function (snap) {
+    db.collection("mm").where("month", ">=", winMonth).onSnapshot(function (snap) {
       var m = {}; snap.docs.forEach(function (d) { m[d.id] = d.data(); });
-      S.live = m; rebuildMeals(); softRender();
+      S.mmLive = m; rebuildMeals(); softRender();
     }, onErr);
+    migrateLegacy();
     db.collection("restaurants").onSnapshot(function (snap) {
       var r = {}; snap.docs.forEach(function (d) { r[d.id] = d.data(); });
       S.rdocs = r;
@@ -1119,7 +1254,7 @@ input[type=text], input[type=number], input[type=date], select {
     }, onErr);
     db.collection("members").onSnapshot(function (snap) {
       var m = {}; snap.docs.forEach(function (d) { m[d.id] = d.data(); });
-      S.members = m;
+      S.members = m; rebuildMeals();
       if (first) { first = false; S.view = me() ? "app" : "setup"; render(); } else softRender();
     }, onErr);
   }
