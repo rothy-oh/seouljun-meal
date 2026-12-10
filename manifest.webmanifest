@@ -1,11 +1,11 @@
 {
-  "name": "식사 장부",
-  "short_name": "식사장부",
+  "name": "서울준 식사",
+  "short_name": "서울준 식사",
   "description": "점심·저녁 식사를 달력에서 바로 기록하는 식당 장부",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",
-  "background_color": "#f3f5f7",
+  "background_color": "#ffffff",
   "theme_color": "#1d5fd1",
   "lang": "ko",
   "icons": [
