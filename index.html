@@ -271,6 +271,28 @@ input[type=text], input[type=number], input[type=date], select {
     sheet: null, draft: {}, err: "", canCancelSetup: false
   };
   var db = null, authUid = null;
+  // 읽기 횟수를 아끼기 위해 앱을 열 때는 "지난달 1일 이후" 기록만 실시간으로 읽어요. 더 오래된 달은 달력을 넘길 때 한 번만 불러와요.
+  var winStart = ymd(new Date(now.getFullYear(), now.getMonth() - 1, 1));
+  S.live = {}; S.arch = {}; S.loaded = {}; S.proxy = false;   // proxy: 공용 컴퓨터에서 다른 사람 대신 입력하는 중
+  function mkey(d) { return d.getFullYear() + "-" + pad(d.getMonth() + 1); }
+  function pendingMonth() { var k = mkey(S.month); return S.mode === "cloud" && k + "-01" < winStart && S.loaded[k] !== true; }
+  function rebuildMeals() { S.meals = Object.assign({}, S.arch, S.live); }
+  async function loadMonth(k) {
+    if (S.loaded[k] === true || S.loaded[k] === "loading") return;
+    S.loaded[k] = "loading";
+    try {
+      var snap = await db.collection("meals").where("date", ">=", k + "-01").where("date", "<=", k + "-31").get();
+      snap.docs.forEach(function (d) { S.arch[d.id] = d.data(); });
+      S.loaded[k] = true; rebuildMeals();
+    } catch (e) { S.loaded[k] = "err"; }
+    if (S.view === "app" && !S.sheet) renderMain();
+  }
+  function ensureMonth() { if (pendingMonth() && S.loaded[mkey(S.month)] !== "loading") { S.loaded[mkey(S.month)] = false; loadMonth(mkey(S.month)); } }
+  function monthLoadingHTML(title) {
+    var k = mkey(S.month), err = S.loaded[k] === "err";
+    return '<div class="card"><div class="monthbar"><button class="nav" data-nav="-1" aria-label="이전 달">‹</button><h2>' + S.month.getFullYear() + "년 " + (S.month.getMonth() + 1) + "월" + (title || "") + '</h2><button class="nav" data-nav="1" aria-label="다음 달">›</button></div>' +
+      '<p class="empty">' + (err ? "기록을 불러오지 못했어요. 인터넷 연결을 확인하고 달 이동 버튼을 다시 눌러 주세요." : "지난 기록을 불러오는 중이에요…") + "</p></div>";
+  }
 
   /* ---------- 저장소: 로그인 상태면 공유 DB, 아니면 이 기기에만 저장 ---------- */
   var LS = "meal-ledger-v2";
@@ -278,24 +300,75 @@ input[type=text], input[type=number], input[type=date], select {
   function lsWrite() { try { localStorage.setItem(LS, JSON.stringify({ members: S.members, meals: S.meals, rdocs: S.rdocs })); } catch (e) {} }
 
   var store = {
-    saveProfile: async function (p) {
-      var doc = Object.assign({ uid: S.uid }, p);
-      if (S.mode === "cloud") await db.doc("members/" + S.uid).set(doc);
-      S.members[S.uid] = doc; lsWrite();
+    saveProfile: async function (p, uid) {
+      uid = uid || S.uid;
+      var doc = Object.assign({}, p, { uid: uid });
+      if (S.mode === "cloud") await db.doc("members/" + uid).set(doc);
+      S.members[uid] = doc; lsWrite();
     },
     putMeal: async function (id, m) {
-      if (S.mode === "cloud") await db.doc("meals/" + id).set(m);
-      S.meals[id] = m; lsWrite();
+      if (S.mode === "cloud") await mealTx(id, m);
+      S.meals[id] = m; (m.date >= winStart ? S.live : S.arch)[id] = m; lsWrite();
     },
     delMeal: async function (id) {
-      if (S.mode === "cloud") await db.doc("meals/" + id).delete();
-      delete S.meals[id]; lsWrite();
+      if (S.mode === "cloud") await mealTx(id, null);
+      delete S.meals[id]; delete S.live[id]; delete S.arch[id]; lsWrite();
     },
     putRest: async function (id, d) {
-      if (S.mode === "cloud") await db.doc("restaurants/" + id).set(d);
-      S.rdocs[id] = d; lsWrite();
+      var keep = S.rdocs[id] && S.rdocs[id].used;
+      if (S.mode === "cloud") { var w = Object.assign({}, d); delete w.used; await db.doc("restaurants/" + id).set(w, { merge: true }); }   // used(누적 사용량)는 건드리지 않아요
+      S.rdocs[id] = d; if (keep != null) d.used = keep; lsWrite();
     }
   };
+
+  // 식사를 저장하거나 지울 때, 그 식당의 "누적 사용량"(기준일 이후)을 같이 고쳐요. 그래서 남은 금액을 계산할 때 옛 기록을 읽지 않아도 돼요.
+  async function mealTx(id, nm) {
+    var ref = db.doc("meals/" + id), FV = firebase.firestore.FieldValue;
+    await db.runTransaction(async function (tx) {
+      var snap = await tx.get(ref), old = snap.exists ? snap.data() : null, delta = {}, names = {};
+      function add(m, sign) {
+        if (!m || m.special) return;
+        var r = restByName(m.rest); if (!r) return;
+        var bd = (S.rdocs[r.id] && S.rdocs[r.id].openingDate) || "";
+        if (!(m.date > bd)) return;
+        delta[r.id] = (delta[r.id] || 0) + sign * (r.coupon ? (m.coupon || 1) : (m.amount || 0));
+      }
+      add(old, -1); add(nm, 1);
+      var ids = Object.keys(delta).filter(function (k) { return delta[k] !== 0; }), rsnaps = {};
+      for (var i = 0; i < ids.length; i++) rsnaps[ids[i]] = await tx.get(db.doc("restaurants/" + ids[i]));
+      ids.forEach(function (k) { if (rsnaps[k].exists && rsnaps[k].data().used != null) tx.update(db.doc("restaurants/" + k), { used: FV.increment(delta[k]) }); });
+      if (nm) tx.set(ref, nm); else tx.delete(ref);
+    });
+  }
+  // 이전 버전에서 만든 식당에는 누적 사용량이 없어서, 처음 한 번만 계산해 채워 넣어요.
+  async function backfillUsed() {
+    if (S.bf) return; var need = Object.keys(S.rdocs).filter(function (id) { return S.rdocs[id].used == null; });
+    if (!need.length) return; S.bf = true;
+    try {
+      var dates = need.map(function (id) { return S.rdocs[id].openingDate; }).filter(Boolean).sort(), sums = {};
+      if (dates.length) {
+        var snap = await db.collection("meals").where("date", ">", dates[0]).get();
+        snap.docs.forEach(function (d) {
+          var m = d.data(); if (m.special) return; var r = restByName(m.rest); if (!r) return;
+          var bd = (S.rdocs[r.id] && S.rdocs[r.id].openingDate) || ""; if (!(m.date > bd)) return;
+          sums[r.id] = (sums[r.id] || 0) + (r.coupon ? (m.coupon || 1) : (m.amount || 0));
+        });
+      }
+      for (var i = 0; i < need.length; i++) {
+        (function (id) {
+          var ref = db.doc("restaurants/" + id);
+          db.runTransaction(async function (tx) { var sn = await tx.get(ref); if (sn.exists && sn.data().used == null) tx.update(ref, { used: sums[id] || 0 }); }).catch(function () {});
+        })(need[i]);
+      }
+    } catch (e) { S.bf = false; }
+  }
+  async function recomputeUsed(id, date) {
+    var r = restById(id), sum = 0;
+    var snap = await db.collection("meals").where("date", ">", date).get();
+    snap.docs.forEach(function (d) { var m = d.data(); if (m.rest === r.n && !m.special) sum += r.coupon ? (m.coupon || 1) : (m.amount || 0); });
+    await db.doc("restaurants/" + id).set({ used: sum }, { merge: true });
+    if (S.rdocs[id]) S.rdocs[id].used = sum;
+  }
 
   /* ---------- 사람·날짜 계산 (uid 별) ---------- */
   var me = function () { return S.members[S.uid] || null; };
@@ -322,6 +395,7 @@ input[type=text], input[type=number], input[type=date], select {
     for (var i = 0; i < 45; i++) {
       var k = ymd(d);
       if (k < (P.since || "0000-00-00")) break;
+      if (S.mode === "cloud" && k < winStart) break;
       ["dinner", "lunch"].forEach(function (m) { if (state(uid, k, m) === "miss") out.push({ date: k, meal: m }); });
       d.setDate(d.getDate() - 1);
     }
@@ -342,6 +416,7 @@ input[type=text], input[type=number], input[type=date], select {
 
   function calHTML(uid) {
     var P = S.members[uid], own = uid === S.uid;
+    if (pendingMonth()) return monthLoadingHTML();
     var y = S.month.getFullYear(), m = S.month.getMonth();
     var startDow = new Date(y, m, 1).getDay(), days = new Date(y, m + 1, 0).getDate();
     var cells = DOW.map(function (d) { return '<div class="dow">' + d + "</div>"; }).join("");
@@ -365,11 +440,15 @@ input[type=text], input[type=number], input[type=date], select {
         (miss.length > 12 ? '<span class="empty">외 ' + (miss.length - 12) + "건</span>" : "") + "</div></div>"
       : "";
     var back = own ? "" :
-      '<div class="card viewing"><div><div class="t">' + esc(P.name) + '</div><div class="s">' + esc(P.dept) + ' · 보기만 가능해요</div></div><button class="ghost" data-back="1">← 동료 목록</button></div>';
+      '<div class="card viewing"><div><div class="t">' + esc(P.name) + '</div><div class="s">' + esc(P.dept) + (S.proxy ? " · 대신 입력하는 중" : " · 보기만 가능해요") + '</div></div><button class="ghost" data-back="1">← 동료 목록</button></div>' +
+      '<div class="card" style="display:flex;flex-direction:column;gap:10px">' +
+      (S.proxy
+        ? '<p class="hint">날짜를 누르면 ' + esc(P.name) + "님 대신 입력해요. 입력한 사람(" + esc(me() ? me().name : "") + ')이 기록에 남아요.</p><div class="row"><button class="ghost" data-proxy="0">대신 입력 끝내기</button><button class="ghost" data-editp="' + esc(P.uid) + '">근무시간 고치기</button></div>'
+        : '<div class="row"><button class="primary sm" data-proxy="1">이 사람 대신 입력하기</button></div><p class="hint">공용 컴퓨터에서 다른 사람 식사를 대신 넣을 때 써요.</p>') + "</div>";
     return back + status +
       '<div class="card"><div class="monthbar"><button class="nav" data-nav="-1" aria-label="이전 달">‹</button><h2>' + y + "년 " + (m + 1) + '월</h2><button class="nav" data-nav="1" aria-label="다음 달">›</button></div>' +
       '<div class="grid">' + cells + "</div>" +
-      '<div class="legend"><span><i class="pill done">식당명</i>입력함</span><span><i class="pill miss">저녁!</i>입력 안 함</span><span><i class="pill pend">점심</i>오늘·앞으로</span></div></div>' +
+      '<div class="legend"><span><i class="pill done">식당명</i>입력함</span><span><i class="pill miss">저녁!</i>입력 안 함</span><span><i class="pill pend">점심</i>오늘·앞으로</span><span><i class="pill soft">점심</i>시작일 이전</span></div></div>' +
       chips + summaryHTML(uid, own);
   }
 
@@ -404,7 +483,43 @@ input[type=text], input[type=number], input[type=date], select {
         (x.miss ? '<span class="badge miss">' + x.miss + "건 입력 안 함</span>" : '<span class="badge ok">✓ 빠짐없음</span>') + "</button>";
     }).join("");
     return status + '<div class="stack">' + (rows || '<p class="empty">아직 등록한 사람이 없어요.</p>') + "</div>" +
-      '<p class="hint">이름을 누르면 그 사람의 달력을 볼 수 있어요. 최근 45일 기준이에요.</p>';
+      '<div class="row" style="margin-top:12px"><button class="ghost" data-addp="1">＋ 사람 추가 (앱을 안 쓰는 사람)</button></div>' +
+      '<p class="hint">이름을 누르면 그 사람의 달력을 볼 수 있고, 거기서 대신 입력할 수 있어요. 최근 두 달 기준이에요.</p>';
+  }
+  /* ---------- 사람 추가 · 근무시간 고치기 (공용 컴퓨터용) ---------- */
+  function personFormHTML(sh) {
+    var P = sh.id ? S.members[sh.id] : null, sc = P ? (P.schedule || defaultSchedule()) : defaultSchedule(), order = [1, 2, 3, 4, 5, 6, 0];
+    var rows = order.map(function (d) {
+      var x = sc[d] || { l: false, d: false };
+      return '<div class="sch"><span class="d">' + DOW[d] + '</span><label class="tog"><input type="checkbox" id="ps-' + d + '-l"' + (x.l ? " checked" : "") + "><span>점심</span></label>" +
+        '<label class="tog"><input type="checkbox" id="ps-' + d + '-d"' + (x.d ? " checked" : "") + "><span>저녁</span></label></div>";
+    }).join("");
+    var top = P ? '<p class="hint">' + esc(P.name) + "님 (" + esc(P.dept) + ")의 식사 가능 요일이에요.</p>"
+      : '<div class="field"><label for="pf-name">이름</label><input type="text" id="pf-name" autocomplete="off"></div>' +
+        '<div class="field"><label for="pf-dept">부서</label><select id="pf-dept"><option value="">선택하세요</option>' + DEPTS.map(function (d) { return "<option>" + d + "</option>"; }).join("") + "</select></div>" +
+        '<div class="field"><label for="pf-since">입력 시작일</label><input type="date" id="pf-since" value="' + today.slice(0, 8) + '01" max="' + today + '"></div>';
+    return shell(P ? "근무시간 고치기" : "사람 추가", top +
+      '<div class="chips"><button class="chip" data-ppreset="lunch">평일 점심</button><button class="chip" data-ppreset="both">평일 점심+저녁</button><button class="chip" data-ppreset="none">모두 해제</button></div>' +
+      '<div style="display:flex;flex-direction:column;gap:6px">' + rows + "</div>" +
+      '<div class="row"><button class="primary" id="btn-save-p">저장</button></div>');
+  }
+  async function savePerson() {
+    var sh = S.sheet, sc = {};
+    for (var d = 0; d < 7; d++) sc[d] = { l: $("#ps-" + d + "-l").checked, d: $("#ps-" + d + "-d").checked };
+    var p, uid;
+    if (sh.id) { uid = sh.id; p = JSON.parse(JSON.stringify(S.members[uid])); p.schedule = sc; }
+    else {
+      var name = $("#pf-name").value.trim(), dept = $("#pf-dept").value, since = $("#pf-since").value;
+      if (!name) { S.err = "이름을 입력해 주세요."; renderSheet(); return; }
+      if (!dept) { S.err = "부서를 선택해 주세요."; renderSheet(); return; }
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(since) || since > today) { S.err = "입력 시작일을 오늘이나 그 이전 날짜로 골라 주세요."; renderSheet(); return; }
+      uid = "p" + Date.now().toString(36) + Math.random().toString(36).slice(2, 5);
+      p = { name: name, dept: dept, schedule: sc, leaves: [], since: since, addedBy: S.uid };
+    }
+    try { await store.saveProfile(p, uid); } catch (e) { S.err = "저장하지 못했어요. 잠시 후 다시 눌러 주세요."; renderSheet(); return; }
+    var fresh = !sh.id; closeSheet();
+    if (fresh) { S.viewUid = uid; S.proxy = true; }
+    renderMain(); toast("저장했어요");
   }
 
   /* ---------- 화면: 식당 ---------- */
@@ -413,14 +528,16 @@ input[type=text], input[type=number], input[type=date], select {
     var base = d.opening != null ? Number(d.opening) : null, bd = d.openingDate || "";
     var paid = 0, pays = d.payments || [];
     pays.forEach(function (p) { paid += Number(p.amount) || 0; });
+    var counter = S.mode === "cloud" && d.used != null;
     var used = 0, byMonth = [], pre = monthPrefix(), monthUsed = 0;
     Object.keys(S.meals).forEach(function (k) {
       var m = S.meals[k];
       if (m.rest !== r.n || m.special) return;
       var v = r.coupon ? (m.coupon || 1) : (m.amount || 0);
-      if (m.date > bd) used += v;
+      if (!counter && m.date > bd) used += v;
       if (m.date.indexOf(pre) === 0) { monthUsed += v; byMonth.push(m); }
     });
+    if (counter) used = Number(d.used) || 0;
     return { r: r, d: d, base: base, bd: bd, pays: pays, paid: paid, used: used, monthUsed: monthUsed, byMonth: byMonth,
       remain: base == null ? null : base + paid - used };
   }
@@ -435,7 +552,7 @@ input[type=text], input[type=number], input[type=date], select {
       (st.base != null ? '<div class="fig"><div><div class="k">기준 잔액 (' + shortDate(st.bd) + ")</div><div class=\"v\">" + amt(r, st.base) + '</div></div>' +
         '<div><div class="k">기준일 이후 결제</div><div class="v">' + amt(r, st.paid) + '</div></div>' +
         '<div><div class="k">기준일 이후 사용</div><div class="v">' + amt(r, st.used) + '</div></div>' +
-        '<div><div class="k">' + (S.month.getMonth() + 1) + '월 사용</div><div class="v">' + amt(r, st.monthUsed) + "</div></div></div>" : "") +
+        '<div><div class="k">' + (S.month.getMonth() + 1) + '월 사용</div><div class="v">' + (pendingMonth() ? "…" : amt(r, st.monthUsed)) + "</div></div></div>" : "") +
       '<div class="row" style="margin-top:12px"><button class="primary sm" data-pay="' + id + '">+ 결제 추가</button><button class="ghost" data-base="' + id + '">기준 잔액 고치기</button></div></div>';
 
     // 이번 달 사람별
@@ -446,7 +563,8 @@ input[type=text], input[type=number], input[type=date], select {
       p.cnt++; p.amt += r.coupon ? (m.coupon || 1) : (m.amount || 0);
     });
     var plist = Object.keys(people).map(function (k) { return people[k]; }).sort(function (a, b) { return b.cnt - a.cnt || a.name.localeCompare(b.name, "ko"); });
-    var who = '<div class="card"><div class="monthbar"><button class="nav" data-nav="-1" aria-label="이전 달">‹</button><h2>' + S.month.getFullYear() + "년 " + (S.month.getMonth() + 1) + '월 이용</h2><button class="nav" data-nav="1" aria-label="다음 달">›</button></div>' +
+    var whoLoading = pendingMonth() ? monthLoadingHTML(" 이용") : "";
+    var who = whoLoading || '<div class="card"><div class="monthbar"><button class="nav" data-nav="-1" aria-label="이전 달">‹</button><h2>' + S.month.getFullYear() + "년 " + (S.month.getMonth() + 1) + '월 이용</h2><button class="nav" data-nav="1" aria-label="다음 달">›</button></div>' +
       (plist.length
         ? '<div class="sec-title">누가 먹었나</div><table class="sum total">' + plist.map(function (p) {
             return "<tr><td>" + esc(p.name) + ' <span class="sub">' + esc(p.dept) + '</span><span class="cnt">' + p.cnt + "회</span></td><td>" + amt(r, p.amt) + "</td></tr>";
@@ -454,7 +572,7 @@ input[type=text], input[type=number], input[type=date], select {
         : '<p class="empty">이 달에 ' + esc(r.n) + "에서 먹은 기록이 아직 없어요.</p>") + "</div>";
 
     var log = "";
-    if (st.byMonth.length) {
+    if (st.byMonth.length && !whoLoading) {
       var sorted = st.byMonth.slice().sort(function (a, b) { return a.date < b.date ? 1 : a.date > b.date ? -1 : (a.meal < b.meal ? 1 : -1); });
       log = '<div class="card"><div class="sec-title">날짜별 내역</div><table class="sum">' + sorted.map(function (m) {
         return "<tr><td>" + shortDate(m.date) + " " + MEALS[m.meal] + ' · ' + esc(m.name) + "</td><td>" + (r.coupon ? "1장" : won(m.amount)) + "</td></tr>";
@@ -542,6 +660,7 @@ input[type=text], input[type=number], input[type=date], select {
       '<div class="field"><label for="f-name">이름</label><input type="text" id="f-name" autocomplete="name" value="' + esc(p.name || S.userName) + '"></div>' +
       '<div class="field"><label for="f-dept">부서</label><select id="f-dept"><option value="">선택하세요</option>' +
       DEPTS.map(function (d) { return '<option' + (p.dept === d ? " selected" : "") + ">" + d + "</option>"; }).join("") + "</select></div>" +
+      '<div class="field"><label for="f-since">입력 시작일</label><input type="date" id="f-since" value="' + esc(p.since || today.slice(0, 8) + "01") + '" max="' + today + '"><p class="hint">이 날짜부터 입력하지 않은 식사가 빨갛게 표시돼요. 이 날짜보다 앞은 점선으로 보여요.</p></div>' +
       '<div><div class="lbl" style="margin-bottom:8px">식사할 수 있는 요일 (근무하는 날의 식사만 체크하세요)</div>' +
       '<div class="chips" style="margin-bottom:10px"><button class="chip" data-preset="lunch">평일 점심</button><button class="chip" data-preset="both">평일 점심+저녁</button><button class="chip" data-preset="none">모두 해제</button></div>' +
       '<div style="display:flex;flex-direction:column;gap:6px">' + rows + "</div>" +
@@ -564,8 +683,9 @@ input[type=text], input[type=number], input[type=date], select {
     if (!dept) { $("#setup-err").textContent = "부서를 선택해 주세요."; return; }
     var sc = {};
     for (var d = 0; d < 7; d++) sc[d] = { l: $("#sch-" + d + "-l").checked, d: $("#sch-" + d + "-d").checked };
-    var old = me() || {};
-    var p = { name: name, dept: dept, schedule: sc, leaves: old.leaves || [], since: old.since || today };
+    var old = me() || {}, since = $("#f-since").value;
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(since) || since > today) { $("#setup-err").textContent = "입력 시작일을 오늘이나 그 이전 날짜로 골라 주세요."; return; }
+    var p = { name: name, dept: dept, schedule: sc, leaves: old.leaves || [], since: since };
     try { await store.saveProfile(p); } catch (e) { $("#setup-err").textContent = "저장하지 못했어요. 잠시 후 다시 눌러 주세요."; return; }
     S.view = "app"; S.tab = "cal"; S.canCancelSetup = false; render(); toast("저장했어요");
   }
@@ -573,8 +693,9 @@ input[type=text], input[type=number], input[type=date], select {
   /* ---------- 시트: 날짜 / 결제 / 기준 잔액 ---------- */
   function openDay(date) {
     var uid = S.tab === "people" && S.viewUid ? S.viewUid : S.uid;
-    S.sheet = { k: "day", date: date, uid: uid }; S.err = ""; S.draft = {};
-    if (uid === S.uid) ["lunch", "dinner"].forEach(function (m) {
+    var px = uid !== S.uid && S.proxy;
+    S.sheet = { k: "day", date: date, uid: uid, proxy: px }; S.err = ""; S.draft = {};
+    if (uid === S.uid || px) ["lunch", "dinner"].forEach(function (m) {
       var e = mget(uid, date, m);
       S.draft[m] = { rest: e ? e.rest : "", amount: e && !e.coupon && !e.special ? String(e.amount) : "" };
     });
@@ -590,9 +711,11 @@ input[type=text], input[type=number], input[type=date], select {
     var sh = S.sheet;
     if (!sh) return;
     var html = "";
-    if (sh.k === "day") {
-      var own = sh.uid === S.uid, leave = isLeave(sh.uid, sh.date), P = S.members[sh.uid];
-      var body = own ? '<label class="switch"><input type="checkbox" id="leave-toggle"' + (leave ? " checked" : "") + '>이 날은 연차·휴무예요 (입력 안 해도 돼요)</label>'
+    if (sh.k === "personform") {
+      html = personFormHTML(sh);
+    } else if (sh.k === "day") {
+      var own = sh.uid === S.uid || !!sh.proxy, leave = isLeave(sh.uid, sh.date), P = S.members[sh.uid];
+      var body = own ? '<label class="switch"><input type="checkbox" id="leave-toggle"' + (leave ? " checked" : "") + '>이 날은 ' + (sh.uid === S.uid ? "" : esc(P.name) + "님이 ") + '연차·휴무예요 (입력 안 해도 돼요)</label>'
         : '<p class="hint">' + esc(P.name) + "님 · " + esc(P.dept) + (leave ? " · 이 날은 휴무예요" : "") + "</p>";
       if (!leave) body += ["lunch", "dinner"].map(function (m) { return mealHTML(sh.uid, sh.date, m, own); }).join("");
       html = shell(dayLabel(sh.date), body);
@@ -640,25 +763,26 @@ input[type=text], input[type=number], input[type=date], select {
       (e ? '<button class="danger" data-del="' + meal + '">삭제</button>' : "") + "</div></div>";
   }
   async function saveMeal(meal) {
-    var d = S.draft[meal], r = restByName(d.rest), date = S.sheet.date, P = me();
+    var d = S.draft[meal], r = restByName(d.rest), date = S.sheet.date, tuid = S.sheet.uid, P = S.members[tuid] || me();
     if (!r) { S.err = "식당을 골라 주세요."; renderSheet(); return; }
     var a = r.coupon || r.special ? 0 : Math.round(Number(d.amount));
     if (!r.coupon && !r.special && !(a > 0)) { S.err = "금액을 입력해 주세요."; renderSheet(); return; }
-    var doc = { uid: S.uid, name: P.name, dept: P.dept, date: date, meal: meal, rest: r.n, amount: a, coupon: r.coupon ? 1 : 0, special: r.special ? 1 : 0, at: Date.now() };
-    try { await store.putMeal(S.uid + "_" + date + "_" + meal, doc); } catch (e) { S.err = "저장하지 못했어요. 잠시 후 다시 눌러 주세요."; renderSheet(); return; }
+    var doc = { uid: tuid, name: P.name, dept: P.dept, date: date, meal: meal, rest: r.n, amount: a, coupon: r.coupon ? 1 : 0, special: r.special ? 1 : 0, at: Date.now() };
+    if (tuid !== S.uid) { doc.by = S.uid; doc.byName = me().name; }   // 공용 컴퓨터에서 대신 입력한 경우, 입력한 사람을 남겨요
+    try { await store.putMeal(tuid + "_" + date + "_" + meal, doc); } catch (e) { S.err = "저장하지 못했어요. 잠시 후 다시 눌러 주세요."; renderSheet(); return; }
     closeSheet(); renderMain(); toast(MEALS[meal] + " 저장했어요");
   }
   async function delMeal(meal) {
     var date = S.sheet.date;
-    try { await store.delMeal(S.uid + "_" + date + "_" + meal); } catch (e) { S.err = "삭제하지 못했어요. 잠시 후 다시 눌러 주세요."; renderSheet(); return; }
+    try { await store.delMeal(S.sheet.uid + "_" + date + "_" + meal); } catch (e) { S.err = "삭제하지 못했어요. 잠시 후 다시 눌러 주세요."; renderSheet(); return; }
     closeSheet(); renderMain(); toast("삭제했어요");
   }
   async function toggleLeave(on) {
-    var date = S.sheet.date, p = JSON.parse(JSON.stringify(me()));
+    var date = S.sheet.date, tuid = S.sheet.uid, p = JSON.parse(JSON.stringify(S.members[tuid] || me()));
     var set = (p.leaves || []).filter(function (x) { return x !== date; });
     if (on) set.push(date);
     p.leaves = set;
-    try { await store.saveProfile(p); } catch (e) { S.err = "저장하지 못했어요."; }
+    try { await store.saveProfile(p, tuid); } catch (e) { S.err = "저장하지 못했어요."; }
     renderSheet(); renderMain();
   }
   async function savePay() {
@@ -675,7 +799,7 @@ input[type=text], input[type=number], input[type=date], select {
     if (!date || raw === "") { S.err = "기준일과 기준 잔액을 모두 입력해 주세요."; renderSheet(); return; }
     var d = JSON.parse(JSON.stringify(S.rdocs[id] || { name: restById(id).n, payments: [] }));
     d.opening = Math.round(Number(raw)); d.openingDate = date;
-    try { await store.putRest(id, d); } catch (e) { S.err = "저장하지 못했어요. 잠시 후 다시 눌러 주세요."; renderSheet(); return; }
+    try { await store.putRest(id, d); if (S.mode === "cloud") await recomputeUsed(id, date); } catch (e) { S.err = "저장하지 못했어요. 잠시 후 다시 눌러 주세요."; renderSheet(); return; }
     closeSheet(); renderMain(); toast("저장했어요");
   }
   async function delPay(key) {
@@ -711,8 +835,14 @@ input[type=text], input[type=number], input[type=date], select {
     var X;
     try { X = await loadXLSX(); } catch (e) { S.err = "엑셀 도구를 불러오지 못했어요. 잠시 후 다시 눌러 주세요."; renderSheet(); return; }
     var all = S.exp === "all", pre = monthPrefix();
-    var mo = { lunch: 0, dinner: 1 };
-    var rows = Object.keys(S.meals).map(function (k) { return S.meals[k]; }).filter(function (m) { return all || m.date.indexOf(pre) === 0; });
+    var mo = { lunch: 0, dinner: 1 }, src = S.meals;
+    if (S.mode === "cloud") {   // 최근 두 달보다 오래된 기록은 내보낼 때 한 번만 읽어요
+      try {
+        if (all) { var sn = await db.collection("meals").get(); src = {}; sn.docs.forEach(function (d) { src[d.id] = d.data(); }); }
+        else if (pendingMonth()) { await loadMonth(mkey(S.month)); if (S.loaded[mkey(S.month)] !== true) throw new Error("load"); src = S.meals; }
+      } catch (e) { S.err = "기록을 불러오지 못했어요. 인터넷 연결을 확인하고 다시 눌러 주세요."; renderSheet(); return; }
+    }
+    var rows = Object.keys(src).map(function (k) { return src[k]; }).filter(function (m) { return all || m.date.indexOf(pre) === 0; });
     rows.sort(function (a, b) { return a.date < b.date ? -1 : a.date > b.date ? 1 : (mo[a.meal] - mo[b.meal]) || a.name.localeCompare(b.name, "ko"); });
     if (!rows.length) { S.err = "이 기간에 내보낼 기록이 없어요."; renderSheet(); return; }
     var dt = function (s) { var p = s.split("-"); return new Date(Date.UTC(+p[0], +p[1] - 1, +p[2])); };
@@ -742,7 +872,7 @@ input[type=text], input[type=number], input[type=date], select {
     });
     // 전체 기록
     var allRows = [["일 자", "부 서", "이 름", "점심 / 저녁", "메 뉴", "금액", "쿠 폰", "특식", "입력한 사람"]];
-    rows.forEach(function (m) { allRows.push([dt(m.date), m.dept, m.name, MEALS[m.meal], m.rest, m.amount || 0, m.coupon || 0, m.special ? "특식" : "", m.uid === "pt" ? (m.byName || "") + " (대리 입력)" : m.name]); });
+    rows.forEach(function (m) { allRows.push([dt(m.date), m.dept, m.name, MEALS[m.meal], m.rest, m.amount || 0, m.coupon || 0, m.special ? "특식" : "", m.byName ? m.byName + " (대리 입력)" : m.name]); });
     addSheet("전체 기록", allRows, [12, 12, 10, 12, 14, 10, 8, 8, 20], [0]);
     var out = X.write(wb, { bookType: "xlsx", type: "array" });
     var blob = new Blob([new Uint8Array(out)], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" });
@@ -760,7 +890,7 @@ input[type=text], input[type=number], input[type=date], select {
   function rmgrHTML() {
     var f = S.rform;
     var rows = rests().map(function (r) {
-      return "<tr><td>" + esc(r.n) + ' <span class="sub">' + (r.coupon ? "쿠폰제" : "금액제") + (r.active ? "" : " · 숭김") + "</span></td><td>" +
+      return "<tr><td>" + esc(r.n) + ' <span class="sub">' + (r.coupon ? "쿠폰제" : "금액제") + (r.active ? "" : " · 숨김") + "</span></td><td>" +
         (r.active ? "" : '<button class="xbtn" style="color:var(--accent)" data-rview="' + r.id + '">보기</button>') +
         '<button class="xbtn" style="color:' + (r.active ? "var(--miss)" : "var(--accent)") + '" data-rtoggle="' + r.id + '">' + (r.active ? "숨기기" : "다시 쓰기") + "</button></td></tr>";
     }).join("");
@@ -777,7 +907,7 @@ input[type=text], input[type=number], input[type=date], select {
     if (!name) { S.err = "식당 이름을 입력해 주세요."; renderSheet(); return; }
     if (name === SPECIAL.n || rests().some(function (r) { return r.n === name; })) { S.err = "이미 있는 이름이에요."; renderSheet(); return; }
     var id = "r" + Date.now().toString(36);
-    var doc = { name: name, coupon: !!f.coupon, active: true, opening: f.open === "" ? null : Math.round(Number(f.open)), openingDate: today, payments: [], createdAt: Date.now() };
+    var doc = { name: name, coupon: !!f.coupon, active: true, opening: f.open === "" ? null : Math.round(Number(f.open)), openingDate: today, payments: [], used: 0, createdAt: Date.now() };
     try { await store.putRest(id, doc); } catch (e) { S.err = "저장하지 못했어요. 잠시 후 다시 눌러 주세요."; renderSheet(); return; }
     S.rform = { name: "", coupon: false, open: "" }; S.restSel = id; S.err = ""; closeSheet(); renderMain(); toast(name + " 추가했어요");
   }
@@ -859,15 +989,20 @@ input[type=text], input[type=number], input[type=date], select {
     var t = ev.target.closest("button, .scrim"); if (!t) return;
     var ds = t.dataset;
     if (ds.date) { if (S.view === "app") openDay(ds.date); return; }
-    if (ds.tab) { S.tab = ds.tab; S.viewUid = null; renderMain(); window.scrollTo(0, 0); return; }
-    if (ds.person) { S.viewUid = ds.person; renderMain(); window.scrollTo(0, 0); return; }
-    if (ds.back) { S.viewUid = null; renderMain(); return; }
+    if (ds.tab) { S.tab = ds.tab; S.viewUid = null; S.proxy = false; renderMain(); window.scrollTo(0, 0); return; }
+    if (ds.person) { S.viewUid = ds.person; S.proxy = false; renderMain(); window.scrollTo(0, 0); return; }
+    if (ds.back) { S.viewUid = null; S.proxy = false; renderMain(); return; }
+    if (ds.proxy) { S.proxy = ds.proxy === "1"; renderMain(); return; }
+    if (ds.addp) { S.sheet = { k: "personform" }; S.err = ""; renderSheet(); return; }
+    if (ds.editp) { S.sheet = { k: "personform", id: ds.editp }; S.err = ""; renderSheet(); return; }
+    if (ds.ppreset) { for (var pd = 0; pd < 7; pd++) { var wk = pd >= 1 && pd <= 5; $("#ps-" + pd + "-l").checked = ds.ppreset !== "none" && wk; $("#ps-" + pd + "-d").checked = ds.ppreset === "both" && wk; } return; }
+    if (t.id === "btn-save-p") { savePerson(); return; }
     if (ds.rtab) { S.restSel = ds.rtab; renderMain(); return; }
     if (ds.ptmeal) { S.pt.meal = ds.ptmeal; renderMain(); return; }
     if (ds.ptrest) { S.pt.rest = ds.ptrest; renderMain(); return; }
     if (ds.ptdel) { delPt(ds.ptdel); return; }
     if (t.id === "btn-pt-save") { savePt(); return; }
-    if (ds.nav) { S.month = new Date(S.month.getFullYear(), S.month.getMonth() + Number(ds.nav), 1); renderMain(); return; }
+    if (ds.nav) { S.month = new Date(S.month.getFullYear(), S.month.getMonth() + Number(ds.nav), 1); if (S.loaded[mkey(S.month)] === "err") S.loaded[mkey(S.month)] = false; renderMain(); ensureMonth(); return; }
     if (ds.close) { closeSheet(); return; }
     if (t.id === "btn-code") { submitCode(); return; }
     if (t.id === "btn-link" || ds.linkopen) { S.sheet = { k: "link" }; S.err = ""; S.linkCode = ""; renderSheet(); return; }
@@ -960,7 +1095,7 @@ input[type=text], input[type=number], input[type=date], select {
   function seedRests() {
     BUILTIN.filter(function (b) { return !b.special; }).forEach(function (b) {
       var sd = SEED[b.id] || {};
-      db.doc("restaurants/" + b.id).set({ name: b.n, opening: sd.opening == null ? null : sd.opening, openingDate: sd.openingDate || "", payments: [] }).catch(function () {});
+      db.doc("restaurants/" + b.id).set({ name: b.n, opening: sd.opening == null ? null : sd.opening, openingDate: sd.openingDate || "", payments: [], used: 0 }).catch(function () {});
     });
   }
   function onErr() { if (S.view === "loading" || S.view === "code") showError("연결하지 못했어요. 인터넷 연결을 확인하고 다시 열어 주세요."); }
@@ -971,14 +1106,15 @@ input[type=text], input[type=number], input[type=date], select {
   function begin() {
     S.mode = "cloud"; S.dl = blobDownloader();
     var seeded = false, first = true;
-    db.collection("meals").onSnapshot(function (snap) {
+    db.collection("meals").where("date", ">=", winStart).onSnapshot(function (snap) {
       var m = {}; snap.docs.forEach(function (d) { m[d.id] = d.data(); });
-      S.meals = m; softRender();
+      S.live = m; rebuildMeals(); softRender();
     }, onErr);
     db.collection("restaurants").onSnapshot(function (snap) {
       var r = {}; snap.docs.forEach(function (d) { r[d.id] = d.data(); });
       S.rdocs = r;
       if (snap.empty && !snap.metadata.fromCache && !seeded) { seeded = true; seedRests(); }
+      if (!snap.metadata.fromCache && !snap.empty) backfillUsed();
       softRender();
     }, onErr);
     db.collection("members").onSnapshot(function (snap) {
