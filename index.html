@@ -80,6 +80,8 @@ h1, h2, h3 { margin: 0; text-wrap: balance; }
 .day.today { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
 .day.today .n { color: var(--accent); font-weight: 700; }
 .day.leave { background: var(--off); }
+.day.hol:not(.today) .n { color: var(--miss); }
+.hol-tag { font-size: 9px; line-height: 1.15; color: var(--miss); text-align: center; word-break: keep-all; padding: 0 1px; }
 .day.blank { border: 0; background: none; pointer-events: none; }
 .pills { display: flex; flex-direction: column; gap: 2px; width: 100%; padding: 0 1px; min-width: 0; }
 .pill {
@@ -432,12 +434,20 @@ input[type=text], input[type=number], input[type=date], select {
   }
 
   /* ---------- 사람·날짜 계산 (uid 별) ---------- */
+  // 공휴일(달력의 빨간 날). 병원은 대체공휴일에는 쉬지 않아서 대체공휴일은 넣지 않았어요. 2028년은 예정이에요(공식 발표 후 확인 필요).
+  var HOLIDAYS = {};
+  ("2025-01-01 신정|2025-01-27 임시공휴일|2025-01-28 설날 연휴|2025-01-29 설날|2025-01-30 설날 연휴|2025-03-01 삼일절|2025-05-05 어린이날 · 부처님오신날|2025-06-03 대통령선거일|2025-06-06 현충일|2025-08-15 광복절|2025-10-03 개천절|2025-10-05 추석 연휴|2025-10-06 추석|2025-10-07 추석 연휴|2025-10-09 한글날|2025-12-25 성탄절|" +
+   "2026-01-01 신정|2026-02-16 설날 연휴|2026-02-17 설날|2026-02-18 설날 연휴|2026-03-01 삼일절|2026-05-01 노동절|2026-05-05 어린이날|2026-05-24 부처님오신날|2026-06-03 지방선거일|2026-06-06 현충일|2026-07-17 제헌절|2026-08-15 광복절|2026-09-24 추석 연휴|2026-09-25 추석|2026-09-26 추석 연휴|2026-10-03 개천절|2026-10-09 한글날|2026-12-25 성탄절|" +
+   "2027-01-01 신정|2027-02-06 설날 연휴|2027-02-07 설날|2027-02-08 설날 연휴|2027-03-01 삼일절|2027-05-01 노동절|2027-05-05 어린이날|2027-05-13 부처님오신날|2027-06-06 현충일|2027-07-17 제헌절|2027-08-15 광복절|2027-09-14 추석 연휴|2027-09-15 추석|2027-09-16 추석 연휴|2027-10-03 개천절|2027-10-09 한글날|2027-12-25 성탄절|" +
+   "2028-01-01 신정|2028-01-26 설날 연휴|2028-01-27 설날|2028-01-28 설날 연휴|2028-03-01 삼일절|2028-04-12 국회의원선거일|2028-05-01 노동절|2028-05-02 부처님오신날|2028-05-05 어린이날|2028-06-06 현충일|2028-07-17 제헌절|2028-08-15 광복절|2028-10-02 추석 연휴|2028-10-03 추석 · 개천절|2028-10-04 추석 연휴|2028-10-09 한글날|2028-12-25 성탄절").split("|").forEach(function (x) { HOLIDAYS[x.slice(0, 10)] = x.slice(11); });
+  function holidayName(date) { return HOLIDAYS[date] || ""; }
+  function holShort(n) { return n.split(" · ")[0].replace("부처님오신날", "부처님").replace(/(지방|대통령|국회의원)선거일/, "선거일").replace("임시공휴일", "임시휴일"); }
   var me = function () { return S.members[S.uid] || null; };
   function mget(uid, date, meal) { return S.meals[uid + "_" + date + "_" + meal] || null; }
   function isLeave(uid, date) { var P = S.members[uid]; return !!(P && (P.leaves || []).indexOf(date) >= 0); }
   function scheduled(uid, date, meal) {
     var P = S.members[uid];
-    if (!P || isLeave(uid, date)) return false;
+    if (!P || isLeave(uid, date) || holidayName(date)) return false;
     var sc = P.schedule && P.schedule[parse(date).getDay()];
     return !!(sc && sc[meal === "lunch" ? "l" : "d"]);
   }
@@ -485,9 +495,10 @@ input[type=text], input[type=number], input[type=date], select {
     for (var i = 1; i <= days; i++) {
       var k = y + "-" + pad(m + 1) + "-" + pad(i);
       var leave = isLeave(uid, k);
-      var aria = dayLabel(k) + (leave ? ", 휴무" : ", 점심 " + stText(uid, k, "lunch") + ", 저녁 " + stText(uid, k, "dinner"));
-      cells += '<button class="day' + (k === today ? " today" : "") + (leave ? " leave" : "") + '" data-date="' + k + '" aria-label="' + aria + '">' +
-        '<span class="n">' + i + "</span>" +
+      var hol = holidayName(k);
+      var aria = dayLabel(k) + (leave ? ", 휴무" : (hol ? ", " + hol + ", 기본 휴무" : "") + ", 점심 " + stText(uid, k, "lunch") + ", 저녁 " + stText(uid, k, "dinner"));
+      cells += '<button class="day' + (k === today ? " today" : "") + (leave ? " leave" : "") + (hol ? " hol" : "") + '" data-date="' + k + '" aria-label="' + esc(aria) + '">' +
+        '<span class="n">' + i + "</span>" + (hol && !leave ? '<span class="hol-tag">' + esc(holShort(hol)) + "</span>" : "") +
         (leave ? '<span class="leave-tag">휴무</span>' : '<span class="pills">' + pillHTML(uid, k, "lunch") + pillHTML(uid, k, "dinner") + "</span>") + "</button>";
     }
     var miss = missingList(uid);
@@ -509,7 +520,7 @@ input[type=text], input[type=number], input[type=date], select {
     return back + status +
       '<div class="card"><div class="monthbar"><button class="nav" data-nav="-1" aria-label="이전 달">‹</button><h2>' + y + "년 " + (m + 1) + '월</h2><button class="nav" data-nav="1" aria-label="다음 달">›</button></div>' +
       '<div class="grid">' + cells + "</div>" +
-      '<div class="legend"><span><i class="pill done">식당명</i>입력함</span><span><i class="pill miss">저녁!</i>입력 안 함</span><span><i class="pill pend">점심</i>오늘·앞으로</span><span><i class="pill soft">점심</i>시작일 이전</span></div></div>' +
+      '<div class="legend"><span><i class="pill done">식당명</i>입력함</span><span><i class="pill miss">저녁!</i>입력 안 함</span><span><i class="pill pend">점심</i>오늘·앞으로</span><span><i class="pill soft">점심</i>시작일 이전</span><span><b style="color:var(--miss)">빨간 날짜</b>공휴일(기본 휴무, 근무하면 입력)</span></div></div>' +
       chips + summaryHTML(uid, own);
   }
 
@@ -991,8 +1002,10 @@ input[type=text], input[type=number], input[type=date], select {
       var own = sh.uid === S.uid || !!sh.proxy, leave = isLeave(sh.uid, sh.date), P = S.members[sh.uid];
       var body = own ? '<label class="switch"><input type="checkbox" id="leave-toggle"' + (leave ? " checked" : "") + '>이 날은 ' + (sh.uid === S.uid ? "" : esc(P.name) + "님이 ") + '연차·휴무예요 (입력 안 해도 돼요)</label>'
         : '<p class="hint">' + esc(P.name) + "님 · " + esc(P.dept) + (leave ? " · 이 날은 휴무예요" : "") + "</p>";
+      var hn = holidayName(sh.date);
+      if (hn && !leave) body += '<p class="hint"><b style="color:var(--miss)">' + esc(hn) + "</b>이라 기본은 쉬는 날이에요. 입력하지 않아도 빨갛게 표시되지 않아요. " + (own ? "근무해서 식사했다면 아래에서 입력해 주세요." : "") + "</p>";
       if (!leave) body += ["lunch", "dinner"].map(function (m) { return mealHTML(sh.uid, sh.date, m, own); }).join("");
-      html = shell(dayLabel(sh.date), body);
+      html = shell(dayLabel(sh.date) + (hn ? " · " + hn : ""), body);
     } else if (sh.k === "pay") {
       var r = restById(sh.id);
       html = shell(r.n + " 결제 추가",
@@ -1023,7 +1036,7 @@ input[type=text], input[type=number], input[type=date], select {
   }
   function mealHTML(uid, date, meal, own) {
     var e = mget(uid, date, meal), st = state(uid, date, meal);
-    var tag = st === "done" ? '<span class="tag done">' + (e.special ? "특식" : "입력함") + "</span>" : st === "miss" ? '<span class="tag miss">입력 안 함</span>' : !scheduled(uid, date, meal) ? '<span class="tag">근무 설정에 없음</span>' : "";
+    var tag = st === "done" ? '<span class="tag done">' + (e.special ? "특식" : "입력함") + "</span>" : st === "miss" ? '<span class="tag miss">입력 안 함</span>' : !scheduled(uid, date, meal) ? '<span class="tag">' + (holidayName(date) ? "공휴일" : "근무 설정에 없음") + "</span>" : "";
     if (!own) {
       var r0 = e && restByName(e.rest);
       return '<div class="meal"><div class="meal-head"><h3>' + MEALS[meal] + "</h3>" + tag + "</div><div>" +
