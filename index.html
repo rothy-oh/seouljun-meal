@@ -134,6 +134,16 @@ h1, h2, h3 { margin: 0; text-wrap: balance; }
 .fig div { background: var(--bg); border-radius: 10px; padding: 8px 10px; }
 .fig .k { font-size: 12px; color: var(--muted); }
 .fig .v { font-weight: 700; font-variant-numeric: tabular-nums; }
+.cmp { width: 100%; border-collapse: collapse; font-size: 13px; font-variant-numeric: tabular-nums; }
+.cmp th { font-size: 12px; font-weight: 500; color: var(--muted); padding: 4px 0; text-align: right; border-bottom: 1px solid var(--line); }
+.cmp td { padding: 7px 0; border-bottom: 1px solid var(--line); text-align: right; white-space: nowrap; }
+.cmp th:first-child, .cmp td:first-child { text-align: left; white-space: normal; padding-right: 6px; }
+.cmp tr:last-child td { border-bottom: 0; }
+.cmp tfoot td { font-weight: 700; }
+.cmp .neg, .fig .v.neg { color: var(--miss); }
+.cmp .dim { color: var(--muted); }
+.lnk { background: none; border: 0; color: var(--accent); font-size: 13px; padding: 2px 6px; }
+.rcimg { max-width: 100%; border-radius: 8px; border: 1px solid var(--line); display: block; }
 .xbtn { background: none; border: 0; color: var(--miss); font-size: 13px; padding: 2px 6px; }
 
 /* 하단 탭 */
@@ -277,7 +287,7 @@ input[type=text], input[type=number], input[type=date], select {
   S.mmLive = {}; S.mmArch = {}; S.loaded = {}; S.proxy = false;   // proxy: 공용 컴퓨터에서 다른 사람 대신 입력하는 중
   var winMonth = ymd(new Date(now.getFullYear(), now.getMonth() - 1, 1)).slice(0, 7);
   function mkey(d) { return d.getFullYear() + "-" + pad(d.getMonth() + 1); }
-  function pendingMonth() { var k = mkey(S.month); return S.mode === "cloud" && k < winMonth && S.loaded[k] !== true; }
+  function pendingMonth() { var k = mkey(S.month); return S.mode === "cloud" && k < winMonth && S.loaded[k] !== true && !S.loadedAll; }
   /* 저장 모양: 한 끼마다 문서 하나가 아니라, "사람 한 명의 한 달" 문서 하나(mm/<uid>_<YYYY-MM>)에 모아요. 입원환자는 "하루" 문서(mm/pt_<날짜>).
      그래서 앱을 열 때 읽는 문서 수가 (사람 수 × 개월 수)로 확 줄어요. 한 끼 항목의 이름은 l09(점심 9일) · d09(저녁 9일), 입원환자는 l_이름 · d_이름 이에요. */
   var DOCK = /[.\/\[\]~*]/g;
@@ -604,9 +614,13 @@ input[type=text], input[type=number], input[type=date], select {
     return { r: r, d: d, base: base, bd: bd, pays: pays, paid: paid, used: used, monthUsed: monthUsed, byMonth: byMonth,
       remain: base == null ? null : base + paid - used };
   }
-  function restHTML() {
-    var id = S.restSel, st = restStats(id), r = st.r;
+  function restBarHTML(id) {
     var tabs = rests().filter(function (x) { return x.active; }).map(function (x) { return '<button class="chip" data-rtab="' + x.id + '" aria-pressed="' + (x.id === id) + '">' + esc(x.n) + "</button>"; }).join("");
+    return '<div class="rtabs" role="tablist"><button class="chip" data-rtab="all" aria-pressed="' + (id === "all") + '">전체 정산</button>' + tabs + '<button class="chip" data-rmgr="1">＋ 식당 관리</button></div>' + (S.dl ? '<div style="display:flex;justify-content:flex-end;gap:8px;flex-wrap:wrap">' + (S.mode === "cloud" ? '<button class="ghost" data-imp="1">예전 기록 가져오기</button>' : "") + '<button class="ghost" data-exp="1">엑셀로 내보내기</button></div>' : "");
+  }
+  function restHTML() {
+    if (S.restSel === "all" || !restById(S.restSel)) { S.restSel = "all"; return allHTML(); }
+    var id = S.restSel, st = restStats(id), r = st.r;
     var remainBlock = st.remain == null
       ? '<p class="empty">남은 금액을 계산하려면 기준 잔액을 먼저 입력해 주세요.</p>'
       : '<div class="big' + (st.remain < 0 ? " neg" : "") + '">' + amt(r, st.remain) + "</div>" +
@@ -648,7 +662,204 @@ input[type=text], input[type=number], input[type=date], select {
         return "<tr><td>" + shortDate(p.date) + '</td><td>' + amt(r, p.amount) + ' <button class="xbtn" data-delpay="' + id + ":" + p.id + '" aria-label="결제 삭제">삭제</button></td></tr>';
       }).join("") + "</table></div>";
     }
-    return '<div class="rtabs" role="tablist">' + tabs + '<button class="chip" data-rmgr="1">＋ 식당 관리</button></div>' + (S.dl ? '<div style="display:flex;justify-content:flex-end;gap:8px;flex-wrap:wrap">' + (S.mode === "cloud" ? '<button class="ghost" data-imp="1">예전 기록 가져오기</button>' : "") + '<button class="ghost" data-exp="1">엑셀로 내보내기</button></div>' : '') + head + who + log + pays;
+    return restBarHTML(id) + head + cmpHTML(id, st) + rcHTML(id) + who + log + pays;
+  }
+
+  /* ---------- 결제 · 사용 비교 ---------- */
+  function fnum(r, n) { return Number(n).toLocaleString("ko-KR") + (r.coupon ? "장" : ""); }
+  function restMonthly(id) {
+    var r = restById(id), d = S.rdocs[id] || {}, map = {};
+    function slot(k) { return map[k] || (map[k] = { pay: 0, use: 0 }); }
+    (d.payments || []).concat(d.pastPays || []).forEach(function (p) { if (p.date) slot(p.date.slice(0, 7)).pay += Number(p.amount) || 0; });
+    Object.keys(S.meals).forEach(function (k) {
+      var m = S.meals[k]; if (m.rest !== r.n || m.special) return;
+      slot(m.date.slice(0, 7)).use += r.coupon ? (m.coupon || 1) : (m.amount || 0);
+    });
+    return map;
+  }
+  function loadAllBtn() {
+    if (S.mode !== "cloud" || S.loadedAll) return "";
+    return '<div class="row" style="margin-top:10px"><button class="ghost" data-loadall="1"' + (S.loadingAll ? " disabled" : "") + ">" + (S.loadingAll ? "불러오는 중…" : "지난 기록 모두 불러오기") + "</button></div>" +
+      '<p class="hint" style="margin-top:6px">지금은 최근 두 달과 열어 본 달만 보여요. 누르면 엑셀에서 가져온 예전 달까지 모두 보여요.</p>';
+  }
+  function cmpHTML(id, st) {
+    var r = st.r, map = restMonthly(id), keys = Object.keys(map).sort().reverse(), hasPast = !!(st.d.pastPays && st.d.pastPays.length), openM = !hasPast && st.bd ? st.bd.slice(0, 7) : "", anyBefore = false;
+    var body;
+    if (!keys.length) body = '<p class="empty">아직 결제나 사용 기록이 없어요.</p>';
+    else {
+      body = '<table class="cmp"><thead><tr><th>월</th><th>결제</th><th>사용</th><th>차이</th></tr></thead><tbody>' + keys.map(function (k) {
+        var x = map[k], before = !!openM && k < openM; if (before) anyBefore = true;
+        var diff = x.pay - x.use;
+        return "<tr><td>" + k.slice(0, 4) + "." + k.slice(5) + "</td>" +
+          (before ? '<td class="dim">—</td>' : "<td>" + fnum(r, x.pay) + "</td>") + "<td>" + fnum(r, x.use) + "</td>" +
+          (before ? '<td class="dim">—</td>' : '<td class="' + (diff < 0 ? "neg" : "") + '">' + (diff > 0 ? "+" : "") + fnum(r, diff) + "</td>") + "</tr>";
+      }).join("") + "</tbody></table>" +
+        '<p class="hint" style="margin-top:8px">차이 = 결제 − 사용이에요. 마이너스(빨강)는 사용이 결제보다 많다는 뜻이에요.' +
+        (anyBefore ? " " + shortDate(st.bd) + " 이전 달은 결제 기록이 없어서 사용만 보여요. 예전 기록 가져오기에서 결제 내역까지 가져오면 채워져요." : "") + (hasPast ? " 예전 달의 결제는 엑셀에 적힌 결제일 기준이에요." : "") + "</p>";
+    }
+    return '<div class="card"><div class="sec-title">월별 결제 · 사용 비교</div>' + body + loadAllBtn() + "</div>";
+  }
+  function allHTML() {
+    var list = rests().filter(function (x) { return x.active; }), sts = list.map(function (x) { return restStats(x.id); });
+    var tot = { base: 0, use: 0, remain: 0, any: false };
+    var cum = sts.map(function (st) {
+      var r = st.r;
+      if (st.base == null) return "<tr><td>" + esc(r.n) + '</td><td class="dim" colspan="3">기준 잔액 없음</td></tr>';
+      var pay = st.base + st.paid;
+      if (!r.coupon) { tot.base += pay; tot.use += st.used; tot.remain += st.remain; tot.any = true; }
+      return "<tr><td>" + esc(r.n) + "</td><td>" + fnum(r, pay) + "</td><td>" + fnum(r, st.used) + '</td><td class="' + (st.remain < 0 ? "neg" : "") + '">' + fnum(r, st.remain) + "</td></tr>";
+    }).join("");
+    var cumCard = '<div class="card"><div class="sec-title">기준일 이후 누적 · 결제와 사용</div>' +
+      (list.length ? '<table class="cmp"><thead><tr><th>식당</th><th>결제</th><th>사용</th><th>남은</th></tr></thead><tbody>' + cum + "</tbody>" +
+        (tot.any ? '<tfoot><tr><td>합계</td><td>' + fnum({}, tot.base) + "</td><td>" + fnum({}, tot.use) + '</td><td class="' + (tot.remain < 0 ? "neg" : "") + '">' + fnum({}, tot.remain) + "</td></tr></tfoot>" : "") + "</table>" : '<p class="empty">등록된 식당이 없어요.</p>') +
+      '<p class="hint" style="margin-top:8px">결제 = 기준 잔액(이월) + 기준일 이후 결제예요. 남은 = 결제 − 사용이에요. 합계에서 쿠폰(장) 식당은 빠져요. 단위는 원이에요.</p></div>';
+    var mk = mkey(S.month), mcard;
+    if (pendingMonth()) mcard = monthLoadingHTML(" 결제·사용");
+    else {
+      var tp = 0, tu = 0, rows = list.map(function (x) {
+        var d = S.rdocs[x.id] || {}, pay = 0, use = 0;
+        (d.payments || []).concat(d.pastPays || []).forEach(function (p) { if (p.date && p.date.slice(0, 7) === mk) pay += Number(p.amount) || 0; });
+        Object.keys(S.meals).forEach(function (k) { var m = S.meals[k]; if (m.rest === x.n && !m.special && m.date.slice(0, 7) === mk) use += x.coupon ? (m.coupon || 1) : (m.amount || 0); });
+        if (!x.coupon) { tp += pay; tu += use; }
+        var diff = pay - use;
+        return "<tr><td>" + esc(x.n) + "</td><td>" + fnum(x, pay) + "</td><td>" + fnum(x, use) + '</td><td class="' + (diff < 0 ? "neg" : "") + '">' + (diff > 0 ? "+" : "") + fnum(x, diff) + "</td></tr>";
+      }).join("");
+      mcard = '<div class="card"><div class="monthbar"><button class="nav" data-nav="-1" aria-label="이전 달">‹</button><h2>' + S.month.getFullYear() + "년 " + (S.month.getMonth() + 1) + '월</h2><button class="nav" data-nav="1" aria-label="다음 달">›</button></div>' +
+        '<div class="sec-title">이 달 결제 · 사용 비교</div><table class="cmp"><thead><tr><th>식당</th><th>결제</th><th>사용</th><th>차이</th></tr></thead><tbody>' + rows + "</tbody><tfoot><tr><td>합계</td><td>" + fnum({}, tp) + "</td><td>" + fnum({}, tu) + '</td><td class="' + (tp - tu < 0 ? "neg" : "") + '">' + (tp - tu > 0 ? "+" : "") + fnum({}, tp - tu) + "</td></tr></tfoot></table>" +
+        '<p class="hint" style="margin-top:8px">식당별 자세한 내용은 위쪽 식당 탭에서 볼 수 있어요. 결제는 엑셀에서 가져온 결제 내역과 앱에서 추가한 결제를 합친 값이에요.</p>' + loadAllBtn() + "</div>";
+    }
+    return restBarHTML("all") + cumCard + mcard;
+  }
+  async function loadAllHistory() {
+    if (S.mode !== "cloud" || S.loadingAll || S.loadedAll) return;
+    S.loadingAll = true; renderMain();
+    try {
+      var snap = await db.collection("mm").get();
+      snap.docs.forEach(function (d) { S.mmArch[d.id] = d.data(); });
+      S.loadedAll = true; rebuildMeals();
+    } catch (e) { toast("불러오지 못했어요. 인터넷 연결을 확인해 주세요."); }
+    S.loadingAll = false; renderMain();
+  }
+
+  /* ---------- 영수증 첨부 ---------- */
+  // 사진은 줄여서 Firestore에 저장해요(카드 등록이 필요한 별도 파일 저장소를 쓰지 않아요). 목록(receipts)과 파일(rfiles)을 나눠서 목록만 먼저 읽어요.
+  var RC_KINDS = ["결제 영수증", "월 정산서", "기타"], RC_MAX = 950000;
+  S.rc = {}; S.rcDraft = null;
+  function loadReceipts(id) {
+    if (S.mode !== "cloud") return;
+    S.rc[id] = "loading";
+    db.collection("receipts").where("rest", "==", id).get().then(function (snap) {
+      S.rc[id] = snap.docs.map(function (d) { return Object.assign({ id: d.id }, d.data()); });
+    }).catch(function () { S.rc[id] = "err"; }).then(function () { if (S.view === "app" && S.tab === "rest" && S.restSel === id && !S.sheet) renderMain(); });
+  }
+  function rcHTML(id) {
+    var list = S.rc[id], body, add = "";
+    if (S.mode !== "cloud") body = '<p class="empty">영수증 첨부는 공유 저장소에 연결된 상태에서만 쓸 수 있어요.</p>';
+    else {
+      add = '<button class="primary sm" data-rcadd="' + id + '">＋ 영수증 첨부</button>';
+      if (list === undefined) { loadReceipts(id); list = "loading"; }
+      if (list === "loading") body = '<p class="empty">불러오는 중이에요…</p>';
+      else if (list === "err") body = '<p class="empty">영수증 목록을 불러오지 못했어요.</p><div class="row" style="margin-top:8px"><button class="ghost" data-rcreload="' + id + '">다시 불러오기</button></div>';
+      else if (!list.length) body = '<p class="empty">첨부한 영수증이 아직 없어요.</p>';
+      else {
+        var r = restById(id), sorted = list.slice().sort(function (a, b) { return a.date < b.date ? 1 : a.date > b.date ? -1 : (b.at || 0) - (a.at || 0); });
+        body = '<table class="sum">' + sorted.map(function (x) {
+          var sub = [x.kind, x.memo].filter(Boolean).map(esc).join(" · ");
+          return "<tr><td>" + shortDate(x.date) + (x.amount ? " · " + amt(r, x.amount) : "") + '<br><span class="sub">' + sub + (x.byName ? " · " + esc(x.byName) : "") + '</span></td><td><button class="lnk" data-rcview="' + id + ":" + esc(x.id) + '">보기</button></td></tr>';
+        }).join("") + "</table>";
+      }
+    }
+    return '<div class="card"><div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:8px"><div class="sec-title" style="margin:0">영수증 보관함</div>' + add + "</div>" + body + "</div>";
+  }
+  function rcAddHTML() {
+    var sh = S.sheet, r = restById(sh.id), d = S.rcDraft;
+    var kinds = RC_KINDS.map(function (k) { return '<button class="chip" data-rckind="' + k + '" aria-pressed="' + (d.kind === k) + '">' + k + "</button>"; }).join("");
+    return shell(r.n + " 영수증 첨부",
+      '<div><div class="lbl" style="margin-bottom:6px">종류</div><div class="chips">' + kinds + "</div></div>" +
+      '<div class="field"><label for="rc-date">날짜</label><input type="date" id="rc-date" value="' + esc(d.date) + '" max="' + today + '"></div>' +
+      '<div class="field"><label for="rc-amt">' + (r.coupon ? "쿠폰 수 (장, 선택)" : "영수증 금액 (원, 선택)") + '</label><input type="number" inputmode="numeric" id="rc-amt" value="' + esc(d.amount) + '"></div>' +
+      '<div class="field"><label for="rc-memo">메모 (선택)</label><input type="text" id="rc-memo" maxlength="60" autocomplete="off" value="' + esc(d.memo) + '" placeholder="예: 12월 선결제"></div>' +
+      '<div class="field"><label for="rc-file">영수증 파일 (사진 또는 PDF)</label><input type="file" id="rc-file" accept="image/*,application/pdf"></div>' +
+      (d.file ? '<p class="hint">선택한 파일: <b>' + esc(d.file.name) + "</b> (" + Math.max(1, Math.round(d.file.size / 1024)) + "KB)</p>" : "") +
+      '<p class="hint">사진은 자동으로 줄여서 저장해요. PDF는 600KB 정도까지만 돼요.</p>' +
+      '<div class="row"><button class="primary" id="btn-save-rc"' + (d.busy ? " disabled" : "") + ">" + (d.busy ? "저장 중…" : "저장") + "</button></div>");
+  }
+  function readAsDataURL(b) { return new Promise(function (ok, no) { var fr = new FileReader(); fr.onload = function () { ok(fr.result); }; fr.onerror = function () { no(new Error("read")); }; fr.readAsDataURL(b); }); }
+  function loadImg(f) { return new Promise(function (ok, no) { var u = URL.createObjectURL(f), im = new Image(); im.onload = function () { URL.revokeObjectURL(u); ok(im); }; im.onerror = function () { URL.revokeObjectURL(u); no(new Error("img")); }; im.src = u; }); }
+  async function packFile(f) {
+    if (f.type === "application/pdf") {
+      var pu = await readAsDataURL(f);
+      if (pu.length > RC_MAX) throw new Error("PDF 파일이 커요(600KB 정도까지). 사진으로 찍거나 화면을 캡처해서 올려 주세요.");
+      return { data: pu, type: "application/pdf" };
+    }
+    if (!/^image\//.test(f.type)) throw new Error("사진이나 PDF 파일만 올릴 수 있어요.");
+    var im; try { im = await loadImg(f); } catch (e) { throw new Error("이 사진 형식은 열 수 없어요. 다른 사진이나 캡처 화면으로 올려 주세요."); }
+    var w = im.naturalWidth, h = im.naturalHeight, tries = [[1600, 0.72], [1400, 0.62], [1200, 0.55], [1000, 0.5]];
+    for (var i = 0; i < tries.length; i++) {
+      var sc = Math.min(1, tries[i][0] / Math.max(w, h)), cv = document.createElement("canvas");
+      cv.width = Math.max(1, Math.round(w * sc)); cv.height = Math.max(1, Math.round(h * sc));
+      var cx = cv.getContext("2d"); cx.fillStyle = "#fff"; cx.fillRect(0, 0, cv.width, cv.height); cx.drawImage(im, 0, 0, cv.width, cv.height);
+      var url = cv.toDataURL("image/jpeg", tries[i][1]);
+      if (url.length <= RC_MAX) return { data: url, type: "image/jpeg" };
+    }
+    throw new Error("사진이 너무 커서 줄이지 못했어요. 영수증만 가깝게 다시 찍어 주세요.");
+  }
+  async function saveReceipt() {
+    var d = S.rcDraft, id = S.sheet.id, r = restById(id);
+    if (d.busy) return;
+    if (!d.file) { S.err = "영수증 파일을 골라 주세요."; renderSheet(); return; }
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(d.date || "")) { S.err = "날짜를 골라 주세요."; renderSheet(); return; }
+    d.busy = true; S.err = ""; renderSheet();
+    var pack;
+    try { pack = await packFile(d.file); } catch (e) { d.busy = false; S.err = e.message || "파일을 처리하지 못했어요."; renderSheet(); return; }
+    var rid = String(Date.now()) + Math.random().toString(36).slice(2, 6), a = Math.round(Number(d.amount));
+    var meta = { rest: id, date: d.date, kind: d.kind, amount: a > 0 ? a : null, memo: (d.memo || "").trim(), fname: d.file.name.slice(0, 80), ftype: pack.type, by: S.uid, byName: me().name, at: Date.now() };
+    try {
+      await db.doc("rfiles/" + rid).set({ rest: id, data: pack.data, ftype: pack.type });
+      await db.doc("receipts/" + rid).set(meta);
+    } catch (e) { d.busy = false; S.err = "저장하지 못했어요. 인터넷 연결을 확인하고 다시 눌러 주세요."; renderSheet(); return; }
+    S.rc[id] = (Array.isArray(S.rc[id]) ? S.rc[id] : []).concat([Object.assign({ id: rid }, meta)]);
+    S.rcDraft = null; closeSheet(); renderMain(); toast("영수증을 저장했어요");
+  }
+  async function openReceipt(key) {
+    var p = key.split(":"), id = p[0], rid = p[1];
+    S.sheet = { k: "rcv", id: id, rid: rid, loading: true, data: null, ftype: "", confirm: false }; S.err = ""; renderSheet();
+    var sh = S.sheet;
+    try { var snap = await db.doc("rfiles/" + rid).get(); if (!snap.exists) throw new Error("none"); var f = snap.data(); sh.data = f.data; sh.ftype = f.ftype; }
+    catch (e) { if (S.sheet === sh) S.err = "파일을 불러오지 못했어요."; }
+    if (S.sheet === sh) { sh.loading = false; renderSheet(); }
+  }
+  function pdfUrl(dataUrl) {
+    try {
+      var bin = atob(dataUrl.slice(dataUrl.indexOf(",") + 1)), u8 = new Uint8Array(bin.length);
+      for (var i = 0; i < bin.length; i++) u8[i] = bin.charCodeAt(i);
+      return URL.createObjectURL(new Blob([u8], { type: "application/pdf" }));
+    } catch (e) { return ""; }
+  }
+  function rcvHTML() {
+    var sh = S.sheet, r = restById(sh.id), list = Array.isArray(S.rc[sh.id]) ? S.rc[sh.id] : [];
+    var m = list.filter(function (x) { return x.id === sh.rid; })[0] || {};
+    var info = '<p style="margin:0"><b>' + esc(m.kind || "영수증") + "</b> · " + (m.date ? shortDate(m.date) : "") + (m.amount ? " · " + amt(r, m.amount) : "") + "</p>" +
+      (m.memo ? '<p class="hint">' + esc(m.memo) + "</p>" : "") + (m.byName ? '<p class="hint">올린 사람: ' + esc(m.byName) + "</p>" : "");
+    var file = "";
+    if (sh.loading) file = '<p class="empty">불러오는 중이에요…</p>';
+    else if (typeof sh.data === "string" && sh.data.indexOf("data:image/jpeg;base64,") === 0) {
+      file = '<img class="rcimg" alt="영수증 사진" src="' + sh.data + '"><p class="hint"><a class="lnk" download="receipt.jpg" href="' + sh.data + '">사진 저장</a></p>';
+    } else if (typeof sh.data === "string" && sh.data.indexOf("data:application/pdf;base64,") === 0) {
+      if (!sh.pdf) sh.pdf = pdfUrl(sh.data);
+      file = sh.pdf ? '<p><a class="lnk" href="' + sh.pdf + '" target="_blank" rel="noopener">PDF 열기</a> · <a class="lnk" download="receipt.pdf" href="' + sh.pdf + '">PDF 저장</a></p>' : '<p class="empty">PDF를 열지 못했어요.</p>';
+    }
+    var del = sh.confirm
+      ? '<p class="hint warn">이 영수증을 삭제하면 되돌릴 수 없어요.</p><div class="row"><button class="ghost" data-rcdelno="1">취소</button><button class="primary" style="background:var(--miss)" data-rcdelok="1">삭제하기</button></div>'
+      : '<div class="row"><button class="ghost" data-rcdel="1">삭제</button></div>';
+    return shell(r.n + " 영수증", info + file + (sh.loading ? "" : del));
+  }
+  async function delReceipt() {
+    var sh = S.sheet;
+    try { var b = db.batch(); b.delete(db.doc("receipts/" + sh.rid)); b.delete(db.doc("rfiles/" + sh.rid)); await b.commit(); }
+    catch (e) { S.err = "삭제하지 못했어요. 잠시 후 다시 눌러 주세요."; renderSheet(); return; }
+    S.rc[sh.id] = (Array.isArray(S.rc[sh.id]) ? S.rc[sh.id] : []).filter(function (x) { return x.id !== sh.rid; });
+    closeSheet(); renderMain(); toast("영수증을 삭제했어요");
   }
 
   /* ---------- 화면: 입원환자 대리 입력 ---------- */
@@ -794,6 +1005,10 @@ input[type=text], input[type=number], input[type=date], select {
       html = expHTML();
     } else if (sh.k === "imp") {
       html = impHTML();
+    } else if (sh.k === "rc") {
+      html = rcAddHTML();
+    } else if (sh.k === "rcv") {
+      html = rcvHTML();
     } else if (sh.k === "rmgr") {
       html = rmgrHTML();
     } else if (sh.k === "base") {
@@ -899,10 +1114,10 @@ input[type=text], input[type=number], input[type=date], select {
   function impHTML() {
     var im = S.imp || {}, body;
     if (im.done) {
-      body = '<p class="hint"><b>가져오기가 끝났어요.</b> 문서 ' + im.docs.length + '개(식사 ' + im.n + '건)를 저장했어요. 달력에서 지난 달로 넘기면 예전 기록이 보여요.</p><div class="row"><button class="primary" data-close="1">닫기</button></div>';
+      body = '<p class="hint"><b>가져오기가 끝났어요.</b> 문서 ' + im.docs.length + '개(식사 ' + im.n + '건' + (im.nPay ? ", 결제 내역 " + im.nPay + "건" : "") + ')를 저장했어요. 달력에서 지난 달로 넘기면 예전 기록이 보여요.</p><div class="row"><button class="primary" data-close="1">닫기</button></div>';
     } else if (im.docs) {
-      body = '<div class="card" style="margin:0"><p style="margin:0 0 4px"><b>식사 ' + im.n + '건</b> (직원 ' + im.nStaff + '건 · 입원환자 ' + im.nPt + '건)</p>' +
-        '<p class="hint" style="margin:0">기간 ' + esc(im.from) + " ~ " + esc(im.to) + " · 문서 " + im.docs.length + '개</p></div>' +
+      body = '<div class="card" style="margin:0"><p style="margin:0 0 4px"><b>식사 ' + im.n + '건</b> (직원 ' + im.nStaff + '건 · 입원환자 ' + im.nPt + '건)' + (im.nPay ? " · <b>결제 내역 " + im.nPay + "건</b>" : "") + "</p>" +
+        '<p class="hint" style="margin:0">' + (im.n ? "기간 " + esc(im.from) + " ~ " + esc(im.to) + " · " : "") + "문서 " + im.docs.length + '개</p></div>' +
         '<p class="hint">같은 파일을 다시 가져와도 중복되지 않아요. 앱에서 이미 입력한 기록은 건드리지 않고, 식당 남은 금액에도 영향이 없어요.</p>' +
         (im.busy ? '<p class="hint"><b>저장 중… ' + im.prog + " / " + im.docs.length + '</b> 창을 닫지 말아 주세요.</p>' : '<div class="row"><button class="primary" id="btn-import">가져오기 시작</button></div>');
     } else {
@@ -926,8 +1141,14 @@ input[type=text], input[type=number], input[type=date], select {
         if (staff) { nS += keys.length; keys.forEach(function (k) { var dt = d.data.month + "-" + k.slice(1, 3); if (dt < from) from = dt; if (dt > to) to = dt; }); }
         else { nP += keys.length; var dp = d.id.slice(3); if (dp < from) from = dp; if (dp > to) to = dp; }
       });
-      if (!docs.length) throw new Error("empty");
-      S.imp = { docs: docs, n: n, nStaff: nS, nPt: nP, from: from, to: to, busy: false, prog: 0, done: false };
+      var pays = {}, nPay = 0;
+      if (j.pays && typeof j.pays === "object") Object.keys(j.pays).forEach(function (rid) {
+        if (!/^[A-Za-z0-9_-]{1,40}$/.test(rid) || !restById(rid) || !Array.isArray(j.pays[rid])) return;
+        var arr = j.pays[rid].filter(function (x) { return x && /^\d{4}-\d{2}-\d{2}$/.test(x.date) && Number(x.amount) > 0; }).map(function (x) { return { date: x.date, amount: Math.round(Number(x.amount)) }; });
+        if (arr.length) { pays[rid] = arr; nPay += arr.length; }
+      });
+      if (!docs.length && !nPay) throw new Error("empty");
+      S.imp = { docs: docs, n: n, nStaff: nS, nPt: nP, from: from, to: to, pays: pays, nPay: nPay, busy: false, prog: 0, done: false };
     } catch (e) { S.imp = null; S.err = "이 파일은 가져올 수 없어요. import_history.json 파일이 맞는지 확인해 주세요."; }
     renderSheet();
   }
@@ -936,13 +1157,19 @@ input[type=text], input[type=number], input[type=date], select {
     if (S.mode !== "cloud") { S.err = "공유 저장소에 연결된 상태에서만 가져올 수 있어요."; renderSheet(); return; }
     im.busy = true; im.prog = 0; S.err = ""; renderSheet();
     try {
+      var rids = Object.keys(im.pays || {});
+      if (rids.length) {   // 엑셀 결제 내역은 월별 비교에만 쓰이고, 남은 금액 계산에는 들어가지 않아요
+        var pb = db.batch();
+        rids.forEach(function (rid) { pb.set(db.doc("restaurants/" + rid), { pastPays: im.pays[rid] }, { merge: true }); });
+        await pb.commit();
+      }
       for (var i = 0; i < im.docs.length; i += 400) {
         var b = db.batch();
         im.docs.slice(i, i + 400).forEach(function (d) { b.set(db.doc("mm/" + d.id), d.data, { merge: true }); });
         await b.commit(); im.prog = Math.min(i + 400, im.docs.length); renderSheet();
       }
       im.done = true; im.busy = false;
-      S.mmArch = {}; S.loaded = {}; rebuildMeals();
+      S.mmArch = {}; S.loaded = {}; S.loadedAll = false; rebuildMeals();
     } catch (e) { im.busy = false; S.err = "저장하지 못했어요(" + im.prog + "개까지 저장됨). 인터넷 연결을 확인하고 다시 눌러 주세요. 같은 파일을 다시 가져와도 괜찮아요."; }
     renderSheet();
   }
@@ -1113,6 +1340,15 @@ input[type=text], input[type=number], input[type=date], select {
     if (ds.editp) { S.sheet = { k: "personform", id: ds.editp }; S.err = ""; renderSheet(); return; }
     if (ds.ppreset) { for (var pd = 0; pd < 7; pd++) { var wk = pd >= 1 && pd <= 5; $("#ps-" + pd + "-l").checked = ds.ppreset !== "none" && wk; $("#ps-" + pd + "-d").checked = ds.ppreset === "both" && wk; } return; }
     if (t.id === "btn-save-p") { savePerson(); return; }
+    if (ds.loadall) { loadAllHistory(); return; }
+    if (ds.rcadd) { S.rcDraft = { kind: RC_KINDS[0], date: today, amount: "", memo: "", file: null, busy: false }; S.sheet = { k: "rc", id: ds.rcadd }; S.err = ""; renderSheet(); return; }
+    if (ds.rckind && S.rcDraft) { S.rcDraft.kind = ds.rckind; renderSheet(); return; }
+    if (t.id === "btn-save-rc") { saveReceipt(); return; }
+    if (ds.rcview) { openReceipt(ds.rcview); return; }
+    if (ds.rcreload) { loadReceipts(ds.rcreload); renderMain(); return; }
+    if (ds.rcdel) { S.sheet.confirm = true; renderSheet(); return; }
+    if (ds.rcdelno) { S.sheet.confirm = false; renderSheet(); return; }
+    if (ds.rcdelok) { delReceipt(); return; }
     if (ds.rtab) { S.restSel = ds.rtab; renderMain(); return; }
     if (ds.ptmeal) { S.pt.meal = ds.ptmeal; renderMain(); return; }
     if (ds.ptrest) { S.pt.rest = ds.ptrest; renderMain(); return; }
@@ -1151,6 +1387,9 @@ input[type=text], input[type=number], input[type=date], select {
     var t = ev.target;
     if (t.id === "rn-name") { S.rform.name = t.value; return; }
     if (t.id === "rn-open") { S.rform.open = t.value; return; }
+    if (t.id === "rc-date" && S.rcDraft) { S.rcDraft.date = t.value; return; }
+    if (t.id === "rc-amt" && S.rcDraft) { S.rcDraft.amount = t.value; return; }
+    if (t.id === "rc-memo" && S.rcDraft) { S.rcDraft.memo = t.value; return; }
     if (t.id === "pt-name") { S.pt.name = t.value; return; }
     if (t.id === "pt-amt") { S.pt.amount = t.value; return; }
     if (t.id && t.id.indexOf("amt-") === 0) {
@@ -1160,6 +1399,7 @@ input[type=text], input[type=number], input[type=date], select {
     }
   });
   document.addEventListener("change", function (ev) {
+    if (ev.target.id === "rc-file" && S.rcDraft) { S.rcDraft.file = ev.target.files && ev.target.files[0] || null; S.err = ""; renderSheet(); }
     if (ev.target.id === "leave-toggle") toggleLeave(ev.target.checked);
     if (ev.target.id === "imp-file" && ev.target.files && ev.target.files[0]) readImportFile(ev.target.files[0]);
     if (ev.target.id === "pt-date" && ev.target.value) { S.pt.date = ev.target.value; renderMain(); }
