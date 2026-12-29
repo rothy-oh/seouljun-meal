@@ -304,7 +304,7 @@ input[type=text], input[type=number], input[type=date], select {
   // 묶음 문서들 → 예전처럼 "식사 한 끼 = 한 줄" 목록(화면 코드는 그대로 써요)
   function flattenDocs(docs) {
     var byName = {};
-    Object.keys(S.members).forEach(function (u) { var n = S.members[u].name; (byName[n] = byName[n] || []).push(u); });
+    Object.keys(S.members).forEach(function (u) { if (S.members[u].mergedInto) return; var n = S.members[u].name; (byName[n] = byName[n] || []).push(u); });
     var list = Object.keys(docs).map(function (id) { return docs[id]; });
     list.sort(function (a, b) { return (String(a.uid).indexOf("x_") === 0 ? 0 : 1) - (String(b.uid).indexOf("x_") === 0 ? 0 : 1); });   // 엑셀에서 가져온 기록을 먼저 놓고, 앱에서 입력한 기록이 덮어써요
     var out = {};
@@ -550,7 +550,7 @@ input[type=text], input[type=number], input[type=date], select {
 
   /* ---------- 화면: 동료 ---------- */
   function peopleHTML() {
-    var all = Object.keys(S.members).map(function (uid) { return { uid: uid, P: S.members[uid], miss: missingList(uid).length }; });
+    var all = Object.keys(S.members).filter(function (u) { return !S.members[u].mergedInto; }).map(function (uid) { return { uid: uid, P: S.members[uid], miss: missingList(uid).length }; });
     var hiddenList = all.filter(function (x) { return x.P.hidden; }).sort(function (a, b) { return a.P.name.localeCompare(b.P.name, "ko"); });
     var list = all.filter(function (x) { return !x.P.hidden; });
     list.sort(function (a, b) { return b.miss - a.miss || a.P.name.localeCompare(b.P.name, "ko"); });
@@ -578,10 +578,14 @@ input[type=text], input[type=number], input[type=date], select {
       hidBlock = '<div class="grp"><button class="grp-h grp-btn" data-dept="__hidden"><span>' + (hopen ? "▾ " : "▸ ") + "숨긴 사람 · " + hiddenList.length + "명</span></button>" +
         (hopen ? '<div class="stack">' + hiddenList.map(function (x) { return '<button class="person" data-person="' + esc(x.uid) + '"><span><span class="nm">' + esc(x.P.name) + '</span><br><span class="dp">' + esc(x.P.dept) + "</span></span></button>"; }).join("") + "</div>" : "") + "</div>";
     }
+    var dg = dupGroups(), dupBox = "";
+    if (dg.length) dupBox = '<div class="card" style="display:flex;flex-direction:column;gap:8px"><div class="sec-title">같은 이름이 중복 등록돼 있어요</div><p class="hint">' +
+      dg.map(function (g) { return esc(g.dept) + " " + esc(g.name) + " " + g.uids.length + "명"; }).join(", ") +
+      '</p><div class="row"><button class="primary" data-merge="1">하나로 합치기</button></div><p class="hint">기록이 가장 많은 쪽으로 모두 합쳐져요. 쓰던 기기는 자동으로 합쳐진 사람으로 이어져요.</p></div>';
     var ptToday = Object.keys(S.meals).filter(function (k) { var m = S.meals[k]; return m.uid === "pt" && m.date === today; }).length;
     var ptGroup = '<div class="grp"><div class="grp-h"><span>입원환자</span></div><div class="stack"><button class="person" data-ptopen="1"><span><span class="nm">입원환자 식사 입력</span><br><span class="dp">환자 이름을 넣어 직원이 대신 입력해요</span></span>' +
       '<span class="badge ' + (ptToday ? "ok" : "") + '">오늘 ' + ptToday + "건</span></button></div></div>";
-    return status + (groups || '<p class="empty">아직 등록한 사람이 없어요.</p>') + ptGroup + hidBlock +
+    return status + dupBox + (groups || '<p class="empty">아직 등록한 사람이 없어요.</p>') + ptGroup + hidBlock +
       '<div class="row" style="margin-top:12px"><button class="ghost" data-addp="1">＋ 사람 추가 (앱을 안 쓰는 사람)</button></div>' +
       '<p class="hint">이름을 누르면 그 사람의 달력을 볼 수 있고, 거기서 대신 입력할 수 있어요. 최근 두 달 기준이에요.</p>';
   }
@@ -987,7 +991,7 @@ input[type=text], input[type=number], input[type=date], select {
       try { var snap = await db.collection("members").get(); snap.forEach(function (d) { all[d.id] = d.data(); }); } catch (e) {}
     }
     var hit = null;
-    Object.keys(all).forEach(function (u) { var P = all[u]; if (u !== exceptUid && P && P.dept === dept && normName(P.name) === normName(name)) hit = P; });
+    Object.keys(all).forEach(function (u) { var P = all[u]; if (u !== exceptUid && P && !P.mergedInto && P.dept === dept && normName(P.name) === normName(name)) hit = P; });
     return hit;
   }
   function dupMsg(P) {
@@ -1347,7 +1351,7 @@ input[type=text], input[type=number], input[type=date], select {
     var order = DEPTS.slice();
     Object.keys(S.members).forEach(function (u) { var d = S.members[u].dept; if (order.indexOf(d) < 0) order.push(d); });
     var groups = order.map(function (d) {
-      var g = Object.keys(S.members).filter(function (u) { var P = S.members[u]; return P.dept === d && !P.hidden && u !== S.uid; })
+      var g = Object.keys(S.members).filter(function (u) { var P = S.members[u]; return P.dept === d && !P.hidden && !P.mergedInto && u !== S.uid; })
         .sort(function (a, b) { return S.members[a].name.localeCompare(S.members[b].name, "ko"); });
       if (!g.length) return "";
       return '<div class="grp"><div class="grp-h"><span>' + esc(d) + "</span></div><div class=\"chips\">" +
@@ -1360,6 +1364,53 @@ input[type=text], input[type=number], input[type=date], select {
   async function switchTo(uid) {
     try { await db.doc("links/" + authUid).set({ mid: uid, at: Date.now() }); location.reload(); }
     catch (e) { S.err = "바꾸지 못했어요. 잠시 후 다시 눌러 주세요."; renderSheet(); }
+  }
+  // 같은 부서·같은 이름으로 중복 등록된 사람 찾기 / 하나로 합치기
+  function dupGroups() {
+    var g = {};
+    Object.keys(S.members).forEach(function (u) { var P = S.members[u]; if (P.mergedInto) return; var k = P.dept + "|" + normName(P.name); (g[k] = g[k] || { dept: P.dept, name: P.name, uids: [] }).uids.push(u); });
+    return Object.keys(g).map(function (k) { return g[k]; }).filter(function (x) { return x.uids.length > 1; });
+  }
+  async function mergeDups() {
+    var groups = dupGroups(); if (!groups.length) return;
+    if (S.merging) return; S.merging = true; toast("합치는 중이에요…");
+    try {
+      for (var gi = 0; gi < groups.length; gi++) {
+        var g = groups[gi], docsBy = {}, cnt = {};
+        for (var i = 0; i < g.uids.length; i++) {
+          var u = g.uids[i], snap = await db.collection("mm").where("uid", "==", u).get(), list = [];
+          snap.forEach(function (d) { list.push({ id: d.id, data: d.data() }); });
+          docsBy[u] = list; cnt[u] = list.reduce(function (a, d) { return a + Object.keys(d.data.e || {}).length; }, 0);
+        }
+        var keeper = g.uids.slice().sort(function (a, b) { return (cnt[b] - cnt[a]) || (a === S.uid ? -1 : b === S.uid ? 1 : 0) || (a < b ? -1 : 1); })[0];
+        var K = S.members[keeper], kdocs = {};
+        docsBy[keeper].forEach(function (d) { kdocs[d.data.month] = d.data; });
+        var ops = [], touched = {}, leaves = (K.leaves || []).slice();
+        g.uids.forEach(function (u) {
+          if (u === keeper) return;
+          docsBy[u].forEach(function (d) {
+            var mo = d.data.month, cur = kdocs[mo] || { uid: keeper, name: K.name, dept: K.dept, month: mo, e: {} };
+            cur = JSON.parse(JSON.stringify(cur)); cur.e = Object.assign({}, d.data.e || {}, cur.e || {});   // 이미 있던 칸은 남기는 쪽 기록이 우선
+            kdocs[mo] = cur; touched[mo] = 1; ops.push({ del: d.id });
+          });
+          (S.members[u].leaves || []).forEach(function (l) { if (leaves.indexOf(l) < 0 && JSON.stringify(leaves).indexOf(JSON.stringify(l)) < 0) leaves.push(l); });
+        });
+        var writes = [];
+        Object.keys(touched).forEach(function (mo) { writes.push({ ref: db.doc("mm/" + keeper + "_" + mo), data: kdocs[mo] }); });
+        ops.forEach(function (o) { writes.push({ ref: db.doc("mm/" + o.del), del: true }); });
+        for (var w = 0; w < writes.length; w += 400) {
+          var batch = db.batch();
+          writes.slice(w, w + 400).forEach(function (x) { if (x.del) batch.delete(x.ref); else batch.set(x.ref, x.data, { merge: true }); });
+          await batch.commit();
+        }
+        for (var j = 0; j < g.uids.length; j++) {
+          var du = g.uids[j]; if (du === keeper) continue;
+          await db.doc("members/" + du).set(Object.assign({}, S.members[du], { uid: du, hidden: true, mergedInto: keeper }));
+        }
+        if (leaves.length !== (K.leaves || []).length) await db.doc("members/" + keeper).set(Object.assign({}, K, { uid: keeper, leaves: leaves }));
+      }
+      location.reload();
+    } catch (e) { S.merging = false; toast("합치지 못했어요. 잠시 후 다시 눌러 주세요."); }
   }
   async function makeLink() {
     var code = genLinkCode();
@@ -1414,6 +1465,7 @@ input[type=text], input[type=number], input[type=date], select {
     if (ds.date) { if (S.view === "app") openDay(ds.date); return; }
     if (ds.tab) { S.tab = ds.tab; S.viewUid = null; S.proxy = false; S.ptOpen = false; renderMain(); window.scrollTo(0, 0); return; }
     if (ds.person) { S.viewUid = ds.person; S.proxy = false; renderMain(); window.scrollTo(0, 0); return; }
+    if (ds.merge) { mergeDups(); return; }
     if (ds.hide) { toggleHide(ds.hide); return; }
     if (ds.linkfor) { S.sheet = { k: "link", for: ds.linkfor }; S.err = ""; S.linkCode = ""; renderSheet(); return; }
     if (ds.dept) { S.deptOpen[ds.dept] = !S.deptOpen[ds.dept]; renderMain(); return; }
@@ -1582,7 +1634,10 @@ input[type=text], input[type=number], input[type=date], select {
     }, onErr);
     db.collection("members").onSnapshot(function (snap) {
       var m = {}; snap.docs.forEach(function (d) { m[d.id] = d.data(); });
-      S.members = m; rebuildMeals();
+      S.members = m;
+      var mine = m[S.uid];   // 합쳐진 사람이면 합쳐진 쪽으로 이어줘요
+      if (mine && mine.mergedInto && m[mine.mergedInto]) { S.uid = mine.mergedInto; try { db.doc("links/" + authUid).set({ mid: S.uid, at: Date.now() }); } catch (e3) {} }
+      rebuildMeals();
       if (first) { first = false; S.view = me() ? "app" : "setup"; render(); } else softRender();
     }, onErr);
   }
