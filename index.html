@@ -212,7 +212,7 @@ input[type=text], input[type=number], input[type=date], select {
       <h1>서울준 식사</h1>
       <div class="who" id="who">&nbsp;</div>
     </div>
-    <div class="row"><button class="ghost" id="btn-switch" hidden>사람 바꾸기</button><button class="ghost" id="btn-link" hidden>기기 연결</button><button class="ghost" id="btn-setup" hidden>근무시간 설정</button></div>
+    <div class="row"><button class="ghost" id="btn-switch" hidden>사람 바꾸기</button><button class="ghost" id="btn-setup" hidden>근무시간 설정</button></div>
   </div>
   <div id="notice"></div>
   <div id="main"><div class="card"><p class="empty">불러오는 중이에요…</p></div></div>
@@ -521,7 +521,7 @@ input[type=text], input[type=number], input[type=date], select {
       (S.proxy
         ? '<p class="hint">날짜를 누르면 ' + esc(P.name) + "님 대신 입력해요. 입력한 사람(" + esc(me() ? me().name : "") + ')이 기록에 남아요.</p><div class="row"><button class="ghost" data-proxy="0">대신 입력 끝내기</button><button class="ghost" data-editp="' + esc(P.uid) + '">근무시간 고치기</button></div>'
         : '<div class="row"><button class="primary sm" data-proxy="1">이 사람 대신 입력하기</button></div><p class="hint">공용 컴퓨터에서 다른 사람 식사를 대신 넣을 때 써요.</p>') +
-      '<div class="row"><button class="ghost" data-hide="' + esc(P.uid) + '">' + (P.hidden ? "다시 보이기" : "숨기기 (퇴사 등)") + '</button><button class="ghost" data-linkfor="' + esc(P.uid) + '">새 기기 연결 코드</button></div>' +
+      '<div class="row"><button class="ghost" data-hide="' + esc(P.uid) + '">' + (P.hidden ? "다시 보이기" : "숨기기 (퇴사 등)") + '</button></div>' +
       (P.hidden ? '<p class="hint">숨기면 동료 목록과 “입력 안 함” 집계에서 빠져요. 기록은 그대로 남아요.</p>' : "") + "</div>";
     return back + status +
       '<div class="card"><div class="monthbar"><button class="nav" data-nav="-1" aria-label="이전 달">‹</button><h2>' + y + "년 " + (m + 1) + '월</h2><button class="nav" data-nav="1" aria-label="다음 달">›</button></div>' +
@@ -962,7 +962,7 @@ input[type=text], input[type=number], input[type=date], select {
     }).join("");
     return '<div class="card" style="display:flex;flex-direction:column;gap:16px">' +
       "<h2>" + (me() ? "근무시간 수정" : "처음 한 번만 설정해요") + "</h2>" +
-      (me() || S.mode !== "cloud" ? "" : '<button class="chip" data-linkopen="1">이미 다른 기기에서 쓰고 있어요 → 기기 연결</button>') +
+      (me() || S.mode !== "cloud" ? "" : '<div class="row"><button class="ghost" data-tochoose="1">← 처음으로</button></div>') +
       '<div class="field"><label for="f-name">이름</label><input type="text" id="f-name" autocomplete="name" value="' + esc(p.name || S.userName) + '"></div>' +
       '<div class="field"><label for="f-dept">부서</label><select id="f-dept"><option value="">선택하세요</option>' +
       DEPTS.map(function (d) { return '<option' + (p.dept === d ? " selected" : "") + ">" + d + "</option>"; }).join("") + "</select></div>" +
@@ -1361,6 +1361,33 @@ input[type=text], input[type=number], input[type=date], select {
     return shell("사람 바꾸기", '<p class="hint">' + now + "공용 기기에서 다른 사람으로 입력할 때 이름을 눌러요. 쓰고 나면 다시 본인 이름으로 바꿔 주세요.</p>" + groups +
       '<div class="row"><button class="ghost" data-swnew="1">＋ 목록에 없는 새 사람으로 가입</button></div>');
   }
+  // 처음 들어왔을 때: 이미 가입한 사람 / 새로 가입하는 사람 고르기
+  function chooseHTML() {
+    var pk = S.pick || (S.pick = { step: "home" });
+    var active = Object.keys(S.members).filter(function (u) { var P = S.members[u]; return !P.hidden && !P.mergedInto; });
+    var head = '<div class="card" style="display:flex;flex-direction:column;gap:12px">';
+    if (pk.step === "home")
+      return head + "<h2>어떻게 들어갈까요?</h2>" +
+        '<button class="primary" data-pick="old">이미 가입한 사람이에요</button>' +
+        '<button class="primary" data-pick="new">처음 가입해요</button>' +
+        '<p class="hint">이미 가입했다면(폰을 바꾼 경우도 포함) 부서와 이름만 고르면 기록이 그대로 이어져요.</p></div>';
+    if (pk.step === "dept") {
+      var order = DEPTS.slice(); active.forEach(function (u) { var d = S.members[u].dept; if (order.indexOf(d) < 0) order.push(d); });
+      var chips = order.filter(function (d) { return active.some(function (u) { return S.members[u].dept === d; }); })
+        .map(function (d) { return '<button class="chip" data-pickdept="' + esc(d) + '">' + esc(d) + "</button>"; }).join("");
+      return head + "<h2>부서를 골라 주세요</h2>" + (chips ? '<div class="chips">' + chips + "</div>" : '<p class="empty">아직 가입한 사람이 없어요. 처음 가입해 주세요.</p>') +
+        '<div class="row"><button class="ghost" data-pick="home">← 뒤로</button></div></div>';
+    }
+    if (pk.step === "name") {
+      var names = active.filter(function (u) { return S.members[u].dept === pk.dept; }).sort(function (a, b) { return S.members[a].name.localeCompare(S.members[b].name, "ko"); })
+        .map(function (u) { return '<button class="chip" data-pickuid="' + esc(u) + '">' + esc(S.members[u].name) + "</button>"; }).join("");
+      return head + "<h2>" + esc(pk.dept) + " · 이름을 골라 주세요</h2>" + '<div class="chips">' + names + "</div>" +
+        '<div class="row"><button class="ghost" data-pick="old">← 부서 다시 고르기</button></div></div>';
+    }
+    var P = S.members[pk.uid] || { name: "", dept: "" };
+    return head + "<h2>" + esc(P.dept) + " · " + esc(P.name) + "님이 맞나요?</h2>" +
+      '<div class="row"><button class="primary" data-swto="' + esc(pk.uid) + '">맞아요</button><button class="ghost" data-pickdept="' + esc(pk.dept) + '">아니에요</button></div></div>';
+  }
   async function switchTo(uid) {
     try { await db.doc("links/" + authUid).set({ mid: uid, at: Date.now() }); location.reload(); }
     catch (e) { S.err = "바꾸지 못했어요. 잠시 후 다시 눌러 주세요."; renderSheet(); }
@@ -1437,8 +1464,7 @@ input[type=text], input[type=number], input[type=date], select {
     var P = me();
     $("#who").textContent = P ? P.dept + " · " + P.name : "";
     $("#btn-setup").hidden = !(P && S.view === "app" && S.tab === "cal");
-    $("#btn-switch").hidden = !(S.mode === "cloud" && ((S.view === "app" && S.tab === "cal") || S.view === "setup"));
-    $("#btn-link").hidden = !(S.mode === "cloud" && ((S.view === "app" && S.tab === "cal") || S.view === "setup"));
+    $("#btn-switch").hidden = !(S.mode === "cloud" && S.view === "app" && S.tab === "cal");
     $("#tabs").hidden = S.view !== "app";
     Array.prototype.forEach.call(document.querySelectorAll("#tabs button"), function (b) {
       if (b.dataset.tab === S.tab) b.setAttribute("aria-current", "page"); else b.removeAttribute("aria-current");
@@ -1451,6 +1477,7 @@ input[type=text], input[type=number], input[type=date], select {
     if (S.view === "loading") return;
     var h;
     if (S.view === "code") h = codeHTML();
+    else if (S.view === "choose") h = chooseHTML();
     else if (S.view === "setup") h = setupHTML();
     else if (S.tab === "rest") h = restHTML();
     else if (S.tab === "people") h = S.ptOpen ? '<div class="card viewing"><div><div class="t">입원환자</div><div class="s">직원이 대신 입력하는 화면이에요</div></div><button class="ghost" data-ptclose="1">← 동료 목록</button></div>' + ptHTML() : S.viewUid && S.members[S.viewUid] ? calHTML(S.viewUid) : peopleHTML();
@@ -1465,9 +1492,12 @@ input[type=text], input[type=number], input[type=date], select {
     if (ds.date) { if (S.view === "app") openDay(ds.date); return; }
     if (ds.tab) { S.tab = ds.tab; S.viewUid = null; S.proxy = false; S.ptOpen = false; renderMain(); window.scrollTo(0, 0); return; }
     if (ds.person) { S.viewUid = ds.person; S.proxy = false; renderMain(); window.scrollTo(0, 0); return; }
+    if (ds.pick) { S.pick = { step: ds.pick === "old" ? "dept" : "home" }; if (ds.pick === "new") { S.view = "setup"; } renderMain(); return; }
+    if (ds.pickdept) { S.pick = { step: "name", dept: ds.pickdept }; renderMain(); return; }
+    if (ds.pickuid) { S.pick = { step: "confirm", uid: ds.pickuid, dept: (S.members[ds.pickuid] || {}).dept }; renderMain(); return; }
+    if (ds.tochoose) { S.view = "choose"; S.pick = { step: "home" }; renderMain(); return; }
     if (ds.merge) { mergeDups(); return; }
     if (ds.hide) { toggleHide(ds.hide); return; }
-    if (ds.linkfor) { S.sheet = { k: "link", for: ds.linkfor }; S.err = ""; S.linkCode = ""; renderSheet(); return; }
     if (ds.dept) { S.deptOpen[ds.dept] = !S.deptOpen[ds.dept]; renderMain(); return; }
     if (ds.ptopen) { S.ptOpen = true; renderMain(); window.scrollTo(0, 0); return; }
     if (ds.ptclose) { S.ptOpen = false; renderMain(); return; }
@@ -1496,8 +1526,7 @@ input[type=text], input[type=number], input[type=date], select {
     if (t.id === "btn-code") { submitCode(); return; }
     if (t.id === "btn-switch") { S.sheet = { k: "switch" }; S.err = ""; renderSheet(); return; }
     if (ds.swto) { switchTo(ds.swto); return; }
-    if (ds.swnew) { switchTo("n" + Date.now().toString(36) + Math.random().toString(36).slice(2, 5)); return; }
-    if (t.id === "btn-link" || ds.linkopen) { S.sheet = { k: "link" }; S.err = ""; S.linkCode = ""; renderSheet(); return; }
+    if (ds.swnew) { try { sessionStorage.setItem("goSetup", "1"); } catch (e4) {} switchTo("n" + Date.now().toString(36) + Math.random().toString(36).slice(2, 5)); return; }
     if (t.id === "btn-make-link") { makeLink(); return; }
     if (t.id === "btn-use-link") { useLink(); return; }
     if (ds.exp) { S.sheet = { k: "exp" }; S.err = ""; renderSheet(); return; }
@@ -1638,7 +1667,11 @@ input[type=text], input[type=number], input[type=date], select {
       var mine = m[S.uid];   // 합쳐진 사람이면 합쳐진 쪽으로 이어줘요
       if (mine && mine.mergedInto && m[mine.mergedInto]) { S.uid = mine.mergedInto; try { db.doc("links/" + authUid).set({ mid: S.uid, at: Date.now() }); } catch (e3) {} }
       rebuildMeals();
-      if (first) { first = false; S.view = me() ? "app" : "setup"; render(); } else softRender();
+      if (first) {
+        first = false; var go = false; try { go = sessionStorage.getItem("goSetup") === "1"; sessionStorage.removeItem("goSetup"); } catch (e5) {}
+        S.view = me() ? "app" : (go ? "setup" : "choose"); S.pick = { step: "home" }; render();
+      } else softRender();
+      if (!S.autoMerged && dupGroups().length) { S.autoMerged = true; mergeDups(); }
     }, onErr);
   }
   async function start() {
