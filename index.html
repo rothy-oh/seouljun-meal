@@ -240,6 +240,7 @@ input[type=text], input[type=number], input[type=date], select {
     { id: "special", n: "특식", special: true }
   ];
   var SPECIAL = { id: "special", n: "특식", special: true };
+  var SKIP = { id: "skip", n: "안먹음", special: true, skip: true };  // 식사를 거른 날: 입력한 것으로 처리, 금액·장부 없음
   // 식당 목록: 기본 목록 + 앱에서 추가한 식당(DB의 restaurants). active=false 면 입력 화면에서 숨겨집니다.
   function rests() {
     var out = [], seen = {};
@@ -252,7 +253,7 @@ input[type=text], input[type=number], input[type=date], select {
       .forEach(function (id) { var d = S.rdocs[id]; out.push({ id: id, n: d.name || id, coupon: !!d.coupon, active: d.active !== false }); });
     return out;
   }
-  function restChoices(sel) { return rests().filter(function (r) { return r.active || r.n === sel; }).concat([SPECIAL]); }
+  function restChoices(sel) { return rests().filter(function (r) { return r.active || r.n === sel; }).concat([SPECIAL, SKIP]); }
   var DEPTS = ["진료실", "간호부", "물리치료실", "방사선실", "별관"];
   var DOW = ["일", "월", "화", "수", "목", "금", "토"];
   var MEALS = { lunch: "점심", dinner: "저녁" };
@@ -264,8 +265,8 @@ input[type=text], input[type=number], input[type=date], select {
   var ymd = function (d) { return d.getFullYear() + "-" + pad(d.getMonth() + 1) + "-" + pad(d.getDate()); };
   var parse = function (s) { var p = s.split("-"); return new Date(+p[0], +p[1] - 1, +p[2]); };
   var won = function (n) { return Number(n).toLocaleString("ko-KR") + "원"; };
-  var restByName = function (n) { return rests().concat([SPECIAL]).filter(function (r) { return r.n === n; })[0]; };
-  var restById = function (i) { return rests().concat([SPECIAL]).filter(function (r) { return r.id === i; })[0]; };
+  var restByName = function (n) { return rests().concat([SPECIAL, SKIP]).filter(function (r) { return r.n === n; })[0]; };
+  var restById = function (i) { return rests().concat([SPECIAL, SKIP]).filter(function (r) { return r.id === i; })[0]; };
   var amt = function (r, n) { return r.coupon ? Number(n).toLocaleString("ko-KR") + "장" : won(n); };
   var shortDate = function (s) { var d = parse(s); return (d.getMonth() + 1) + "/" + d.getDate() + "(" + DOW[d.getDay()] + ")"; };
 
@@ -530,19 +531,19 @@ input[type=text], input[type=number], input[type=date], select {
   }
 
   function summaryHTML(uid, own) {
-    var pre = monthPrefix(), by = {}, total = 0, n = 0, sp = 0;
+    var pre = monthPrefix(), by = {}, total = 0, n = 0, sp = 0, sk = 0;
     Object.keys(S.meals).forEach(function (id) {
       var m = S.meals[id];
       if (m.uid !== uid || m.date.indexOf(pre) !== 0) return;
       n++;
-      if (m.special) { sp++; return; }
+      if (m.special) { if (m.rest === SKIP.n) sk++; else sp++; return; }
       var b = by[m.rest] || (by[m.rest] = { cnt: 0, amt: 0, coupon: 0 });
       b.cnt++; b.amt += m.amount || 0; b.coupon += m.coupon || 0; total += m.amount || 0;
     });
     var rows = Object.keys(by).map(function (r) {
       var b = by[r];
       return "<tr><td>" + esc(r) + '<span class="cnt">' + b.cnt + "회</span></td><td>" + (b.coupon ? "쿠폰 " + b.coupon + "장" : won(b.amt)) + "</td></tr>";
-    }).join("") + (sp ? "<tr><td>특식<span class=\"cnt\">" + sp + "회</span></td><td>-</td></tr>" : "");
+    }).join("") + (sp ? "<tr><td>특식<span class=\"cnt\">" + sp + "회</span></td><td>-</td></tr>" : "") + (sk ? "<tr><td>안먹음<span class=\"cnt\">" + sk + "회</span></td><td>-</td></tr>" : "");
     return '<div class="card"><div class="sec-title">' + (S.month.getMonth() + 1) + "월에 " + (own ? "내가" : esc(S.members[uid].name) + "님이") + " 먹은 식사</div>" +
       (n ? '<table class="sum total">' + rows + "<tr><td>금액 합계</td><td>" + won(total) + "</td></tr></table>" : '<p class="empty">이 달에 입력한 식사가 아직 없어요.</p>') + "</div>";
   }
@@ -912,7 +913,7 @@ input[type=text], input[type=number], input[type=date], select {
     var meals = ["lunch", "dinner"].map(function (m) { return '<button class="chip" data-ptmeal="' + m + '" aria-pressed="' + (p.meal === m) + '">' + MEALS[m] + "</button>"; }).join("");
     var chips = restChoices(p.rest).map(function (x) { return '<button class="chip' + (x.special ? " special" : "") + '" data-ptrest="' + esc(x.n) + '" aria-pressed="' + (p.rest === x.n) + '">' + esc(x.n) + "</button>"; }).join("");
     var amount = !r ? '<p class="hint">식당을 먼저 골라 주세요.</p>'
-      : r.special ? '<p class="hint">특식이에요. 금액 없이 저장돼요.</p>'
+      : r.special ? '<p class="hint">' + (r.skip ? "안 먹은 식사예요." : "특식이에요.") + ' 금액 없이 저장돼요.</p>'
       : r.coupon ? '<p class="hint">쿠폰 1장이 차감돼요.</p>'
       : '<div class="field"><label for="pt-amt">금액 (원)</label><input type="number" inputmode="numeric" min="0" step="100" id="pt-amt" value="' + esc(p.amount) + '" placeholder="예: 9500"></div>';
     return '<div class="card" style="display:flex;flex-direction:column;gap:14px"><h2 style="font-size:17px">입원환자 식사 대신 입력</h2>' +
@@ -1050,7 +1051,7 @@ input[type=text], input[type=number], input[type=date], select {
   }
   function mealHTML(uid, date, meal, own) {
     var e = mget(uid, date, meal), st = state(uid, date, meal);
-    var tag = st === "done" ? '<span class="tag done">' + (e.special ? "특식" : "입력함") + "</span>" : st === "miss" ? '<span class="tag miss">입력 안 함</span>' : !scheduled(uid, date, meal) ? '<span class="tag">' + (holidayName(date) ? "공휴일" : "근무 설정에 없음") + "</span>" : "";
+    var tag = st === "done" ? '<span class="tag done">' + (e.special ? (e.rest === SKIP.n ? "안먹음" : "특식") : "입력함") + "</span>" : st === "miss" ? '<span class="tag miss">입력 안 함</span>' : !scheduled(uid, date, meal) ? '<span class="tag">' + (holidayName(date) ? "공휴일" : "근무 설정에 없음") + "</span>" : "";
     if (!own) {
       var r0 = e && restByName(e.rest);
       return '<div class="meal"><div class="meal-head"><h3>' + MEALS[meal] + "</h3>" + tag + "</div><div>" +
@@ -1061,7 +1062,7 @@ input[type=text], input[type=number], input[type=date], select {
       return '<button class="chip' + (x.special ? " special" : "") + '" data-rest="' + esc(x.n) + '" data-meal="' + meal + '" aria-pressed="' + (d.rest === x.n) + '">' + esc(x.n) + "</button>";
     }).join("");
     var amount = !r ? '<p class="hint">식당을 먼저 골라 주세요. 특식인 날은 \'특식\'을 고르면 돼요.</p>'
-      : r.special ? '<p class="hint">특식이에요. 금액은 입력하지 않아도 되고, 입력한 것으로 처리돼요.</p>'
+      : r.special ? '<p class="hint">' + (r.skip ? "식사를 안 먹은 날이에요." : "특식이에요.") + ' 금액은 입력하지 않아도 되고, 입력한 것으로 처리돼요.</p>'
       : r.coupon ? '<p class="hint">쿠폰 1장이 차감돼요.</p>'
       : '<div class="field"><label for="amt-' + meal + '">금액 (원)</label><input type="number" inputmode="numeric" min="0" step="100" id="amt-' + meal + '" data-meal="' + meal + '" value="' + esc(d.amount) + '" placeholder="예: 9500">' +
         (Number(d.amount) > LIMIT ? '<p class="hint warn">식사 금액은 10,000원 이하로 부탁드려요.</p>' : "") + "</div>";
@@ -1241,7 +1242,7 @@ input[type=text], input[type=number], input[type=date], select {
     });
     // 전체 기록
     var allRows = [["일 자", "부 서", "이 름", "점심 / 저녁", "메 뉴", "금액", "쿠 폰", "특식", "입력한 사람"]];
-    rows.forEach(function (m) { allRows.push([dt(m.date), m.dept, m.name, MEALS[m.meal], m.rest, m.amount || 0, m.coupon || 0, m.special ? "특식" : "", m.byName ? m.byName + " (대리 입력)" : m.name]); });
+    rows.forEach(function (m) { allRows.push([dt(m.date), m.dept, m.name, MEALS[m.meal], m.rest, m.amount || 0, m.coupon || 0, m.special ? (m.rest === SKIP.n ? "안먹음" : "특식") : "", m.byName ? m.byName + " (대리 입력)" : m.name]); });
     addSheet("전체 기록", allRows, [12, 12, 10, 12, 14, 10, 8, 8, 20], [0]);
     var out = X.write(wb, { bookType: "xlsx", type: "array" });
     var blob = new Blob([new Uint8Array(out)], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" });
@@ -1274,7 +1275,7 @@ input[type=text], input[type=number], input[type=date], select {
   async function addRest() {
     var f = S.rform, name = f.name.trim();
     if (!name) { S.err = "식당 이름을 입력해 주세요."; renderSheet(); return; }
-    if (name === SPECIAL.n || rests().some(function (r) { return r.n === name; })) { S.err = "이미 있는 이름이에요."; renderSheet(); return; }
+    if (name === SPECIAL.n || name === SKIP.n || rests().some(function (r) { return r.n === name; })) { S.err = "이미 있는 이름이에요."; renderSheet(); return; }
     var id = "r" + Date.now().toString(36);
     var doc = { name: name, coupon: !!f.coupon, active: true, opening: f.open === "" ? null : Math.round(Number(f.open)), openingDate: today, payments: [], used: 0, createdAt: Date.now() };
     try { await store.putRest(id, doc); } catch (e) { S.err = "저장하지 못했어요. 잠시 후 다시 눌러 주세요."; renderSheet(); return; }
