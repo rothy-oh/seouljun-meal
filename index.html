@@ -212,7 +212,7 @@ input[type=text], input[type=number], input[type=date], select {
       <h1>서울준 식사</h1>
       <div class="who" id="who">&nbsp;</div>
     </div>
-    <div class="row"><button class="ghost" id="btn-link" hidden>기기 연결</button><button class="ghost" id="btn-setup" hidden>근무시간 설정</button></div>
+    <div class="row"><button class="ghost" id="btn-switch" hidden>사람 바꾸기</button><button class="ghost" id="btn-link" hidden>기기 연결</button><button class="ghost" id="btn-setup" hidden>근무시간 설정</button></div>
   </div>
   <div id="notice"></div>
   <div id="main"><div class="card"><p class="empty">불러오는 중이에요…</p></div></div>
@@ -1049,6 +1049,8 @@ input[type=text], input[type=number], input[type=date], select {
         '<div class="row"><button class="primary" id="btn-save-pay">저장</button></div>');
     } else if (sh.k === "link") {
       html = linkHTML();
+    } else if (sh.k === "switch") {
+      html = switchHTML();
     } else if (sh.k === "exp") {
       html = expHTML();
     } else if (sh.k === "imp") {
@@ -1340,6 +1342,25 @@ input[type=text], input[type=number], input[type=date], select {
     if (p.hidden) { S.viewUid = null; S.proxy = false; }
     renderMain();
   }
+  // 한 기기를 여러 사람이 쓸 때: 이 기기를 다른 사람으로 바꿔요(코드 없이).
+  function switchHTML() {
+    var order = DEPTS.slice();
+    Object.keys(S.members).forEach(function (u) { var d = S.members[u].dept; if (order.indexOf(d) < 0) order.push(d); });
+    var groups = order.map(function (d) {
+      var g = Object.keys(S.members).filter(function (u) { var P = S.members[u]; return P.dept === d && !P.hidden && u !== S.uid; })
+        .sort(function (a, b) { return S.members[a].name.localeCompare(S.members[b].name, "ko"); });
+      if (!g.length) return "";
+      return '<div class="grp"><div class="grp-h"><span>' + esc(d) + "</span></div><div class=\"chips\">" +
+        g.map(function (u) { return '<button class="chip" data-swto="' + esc(u) + '">' + esc(S.members[u].name) + "</button>"; }).join("") + "</div></div>";
+    }).join("");
+    var now = me() ? "지금은 <b>" + esc(me().name) + "</b>님이에요. " : "";
+    return shell("사람 바꾸기", '<p class="hint">' + now + "공용 기기에서 다른 사람으로 입력할 때 이름을 눌러요. 쓰고 나면 다시 본인 이름으로 바꿔 주세요.</p>" + groups +
+      '<div class="row"><button class="ghost" data-swnew="1">＋ 목록에 없는 새 사람으로 가입</button></div>');
+  }
+  async function switchTo(uid) {
+    try { await db.doc("links/" + authUid).set({ mid: uid, at: Date.now() }); location.reload(); }
+    catch (e) { S.err = "바꾸지 못했어요. 잠시 후 다시 눌러 주세요."; renderSheet(); }
+  }
   async function makeLink() {
     var code = genLinkCode();
     try { await db.doc("linkcodes/" + code).set({ mid: (S.sheet && S.sheet.for) || S.uid, exp: Date.now() + 600000, by: authUid }); S.linkCode = code; S.err = ""; }
@@ -1365,6 +1386,7 @@ input[type=text], input[type=number], input[type=date], select {
     var P = me();
     $("#who").textContent = P ? P.dept + " · " + P.name : "";
     $("#btn-setup").hidden = !(P && S.view === "app" && S.tab === "cal");
+    $("#btn-switch").hidden = !(S.mode === "cloud" && ((S.view === "app" && S.tab === "cal") || S.view === "setup"));
     $("#btn-link").hidden = !(S.mode === "cloud" && ((S.view === "app" && S.tab === "cal") || S.view === "setup"));
     $("#tabs").hidden = S.view !== "app";
     Array.prototype.forEach.call(document.querySelectorAll("#tabs button"), function (b) {
@@ -1420,6 +1442,9 @@ input[type=text], input[type=number], input[type=date], select {
     if (ds.nav) { S.month = new Date(S.month.getFullYear(), S.month.getMonth() + Number(ds.nav), 1); if (S.loaded[mkey(S.month)] === "err") S.loaded[mkey(S.month)] = false; renderMain(); ensureMonth(); return; }
     if (ds.close) { closeSheet(); return; }
     if (t.id === "btn-code") { submitCode(); return; }
+    if (t.id === "btn-switch") { S.sheet = { k: "switch" }; S.err = ""; renderSheet(); return; }
+    if (ds.swto) { switchTo(ds.swto); return; }
+    if (ds.swnew) { switchTo("n" + Date.now().toString(36) + Math.random().toString(36).slice(2, 5)); return; }
     if (t.id === "btn-link" || ds.linkopen) { S.sheet = { k: "link" }; S.err = ""; S.linkCode = ""; renderSheet(); return; }
     if (t.id === "btn-make-link") { makeLink(); return; }
     if (t.id === "btn-use-link") { useLink(); return; }
