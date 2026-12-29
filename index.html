@@ -612,6 +612,8 @@ input[type=text], input[type=number], input[type=date], select {
       if (!name) { S.err = "이름을 입력해 주세요."; renderSheet(); return; }
       if (!dept) { S.err = "부서를 선택해 주세요."; renderSheet(); return; }
       if (!/^\d{4}-\d{2}-\d{2}$/.test(since) || since > today) { S.err = "입력 시작일을 오늘이나 그 이전 날짜로 골라 주세요."; renderSheet(); return; }
+      var dup = await dupMember(name, dept, null);
+      if (dup) { S.err = dupMsg(dup); renderSheet(); return; }
       uid = "p" + Date.now().toString(36) + Math.random().toString(36).slice(2, 5);
       p = { name: name, dept: dept, schedule: sc, leaves: [], since: since, addedBy: S.uid };
     }
@@ -977,6 +979,21 @@ input[type=text], input[type=number], input[type=date], select {
       $("#sch-" + d + "-d").checked = kind === "both" && wk;
     }
   }
+  // 같은 부서에 같은 이름이 이미 있는지 확인(최신 목록을 한 번 더 읽어서 비교해요)
+  function normName(n) { return String(n || "").replace(/\s+/g, ""); }
+  async function dupMember(name, dept, exceptUid) {
+    var all = {}; Object.keys(S.members).forEach(function (u) { all[u] = S.members[u]; });
+    if (S.mode === "cloud") {
+      try { var snap = await db.collection("members").get(); snap.forEach(function (d) { all[d.id] = d.data(); }); } catch (e) {}
+    }
+    var hit = null;
+    Object.keys(all).forEach(function (u) { var P = all[u]; if (u !== exceptUid && P && P.dept === dept && normName(P.name) === normName(name)) hit = P; });
+    return hit;
+  }
+  function dupMsg(P) {
+    return "이미 등록된 이름이에요. " + P.dept + "에 " + P.name + "님이 있어요." + (P.hidden ? " (숨김 처리된 사람이에요. 동료 탭 아래 ‘숨긴 사람’에서 다시 보이게 할 수 있어요.)" : "") +
+      " 본인이라면 새로 가입하지 말고, 쓰던 기기에서 ‘기기 연결’ 코드를 만들어 연결해 주세요.";
+  }
   async function saveSetup() {
     var name = $("#f-name").value.trim(), dept = $("#f-dept").value;
     if (!name) { $("#setup-err").textContent = "이름을 입력해 주세요."; return; }
@@ -985,7 +1002,10 @@ input[type=text], input[type=number], input[type=date], select {
     for (var d = 0; d < 7; d++) sc[d] = { l: $("#sch-" + d + "-l").checked, d: $("#sch-" + d + "-d").checked };
     var old = me() || {}, since = $("#f-since").value;
     if (!/^\d{4}-\d{2}-\d{2}$/.test(since) || since > today) { $("#setup-err").textContent = "입력 시작일을 오늘이나 그 이전 날짜로 골라 주세요."; return; }
+    var dup = await dupMember(name, dept, S.uid);
+    if (dup) { $("#setup-err").textContent = dupMsg(dup); return; }
     var p = { name: name, dept: dept, schedule: sc, leaves: old.leaves || [], since: since };
+    if (old.hidden) p.hidden = true;
     try { await store.saveProfile(p); } catch (e) { $("#setup-err").textContent = "저장하지 못했어요. 잠시 후 다시 눌러 주세요."; return; }
     S.view = "app"; S.tab = "cal"; S.canCancelSetup = false; render(); toast("저장했어요");
   }
