@@ -121,6 +121,8 @@ h1, h2, h3 { margin: 0; text-wrap: balance; }
 .person { width: 100%; display: flex; align-items: center; justify-content: space-between; gap: 10px; text-align: left; background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; }
 .person .nm { font-weight: 500; }
 .grp { margin-top: 14px; }
+.grp-btn { width: 100%; background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; cursor: pointer; font-family: inherit; text-align: left; color: var(--ink); }
+.grp-btn .badge { margin-left: auto; }
 .grp-h { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 13px; font-weight: 700; color: var(--muted); margin: 0 2px 6px; }
 .person .dp { font-size: 12px; color: var(--muted); }
 .badge { font-size: 12px; font-weight: 700; padding: 3px 10px; border-radius: 999px; white-space: nowrap; }
@@ -270,6 +272,7 @@ input[type=text], input[type=number], input[type=date], select {
   var today = ymd(new Date());
   var now = new Date();
   var S = {
+    deptOpen: {},
     mode: "loading",            // loading | local | cloud
     view: "loading",            // loading | setup | app
     tab: "cal",                 // cal | rest | people
@@ -561,7 +564,8 @@ input[type=text], input[type=number], input[type=date], select {
       var g = list.filter(function (x) { return x.P.dept === d; });
       if (!g.length) return "";
       var miss = g.filter(function (x) { return x.miss > 0; }).length;
-      return '<div class="grp"><div class="grp-h"><span>' + esc(d) + " · " + g.length + "명</span>" + (miss ? '<span class="badge miss">' + miss + "명 입력 안 함</span>" : "") + '</div><div class="stack">' + g.map(personRow).join("") + "</div></div>";
+      var open = !!S.deptOpen[d];
+      return '<div class="grp"><button class="grp-h grp-btn" data-dept="' + esc(d) + '"><span>' + (open ? "▾ " : "▸ ") + esc(d) + " · " + g.length + "명</span>" + (miss ? '<span class="badge miss">' + miss + "명 입력 안 함</span>" : "") + '</button>' + (open ? '<div class="stack">' + g.map(personRow).join("") + "</div>" : "") + "</div>";
     }).join("");
     var ptToday = Object.keys(S.meals).filter(function (k) { var m = S.meals[k]; return m.uid === "pt" && m.date === today; }).length;
     var ptGroup = '<div class="grp"><div class="grp-h"><span>입원환자</span></div><div class="stack"><button class="person" data-ptopen="1"><span><span class="nm">입원환자 식사 입력</span><br><span class="dp">환자 이름을 넣어 직원이 대신 입력해요</span></span>' +
@@ -1345,6 +1349,7 @@ input[type=text], input[type=number], input[type=date], select {
     if (ds.date) { if (S.view === "app") openDay(ds.date); return; }
     if (ds.tab) { S.tab = ds.tab; S.viewUid = null; S.proxy = false; S.ptOpen = false; renderMain(); window.scrollTo(0, 0); return; }
     if (ds.person) { S.viewUid = ds.person; S.proxy = false; renderMain(); window.scrollTo(0, 0); return; }
+    if (ds.dept) { S.deptOpen[ds.dept] = !S.deptOpen[ds.dept]; renderMain(); return; }
     if (ds.ptopen) { S.ptOpen = true; renderMain(); window.scrollTo(0, 0); return; }
     if (ds.ptclose) { S.ptOpen = false; renderMain(); return; }
     if (ds.back) { S.viewUid = null; S.proxy = false; renderMain(); return; }
