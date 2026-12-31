@@ -1,0 +1,33 @@
+name: 식사 입력 알림
+on:
+  schedule:
+    - cron: "0 5 * * *"    # 한국 시간 14:00 (점심만 있는 사람)
+    - cron: "0 11 * * *"   # 한국 시간 20:00 (저녁까지 있는 사람)
+  workflow_dispatch:
+    inputs:
+      meal:
+        description: "lunch=2시 알림, dinner=8시 알림"
+        type: choice
+        options: [lunch, dinner]
+        default: lunch
+      dry_run:
+        description: "true면 보내지 않고 대상만 보여줘요"
+        type: boolean
+        default: true
+permissions:
+  contents: read
+jobs:
+  remind:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - run: npm install --no-audit --no-fund
+        working-directory: scripts
+      - run: node scripts/remind.js
+        env:
+          FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+          MEAL: ${{ github.event.inputs.meal || (github.event.schedule == '0 5 * * *' && 'lunch' || 'dinner') }}
+          DRY_RUN: ${{ github.event.inputs.dry_run || 'false' }}
