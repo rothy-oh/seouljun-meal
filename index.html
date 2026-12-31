@@ -212,7 +212,7 @@ input[type=text], input[type=number], input[type=date], select {
       <h1>서울준 식사</h1>
       <div class="who" id="who">&nbsp;</div>
     </div>
-    <div class="row"><button class="ghost" id="btn-push" hidden>🔔 알림 받기</button><button class="ghost" id="btn-switch" hidden>사람 바꾸기</button><button class="ghost" id="btn-setup" hidden>근무시간 설정</button></div>
+    <div class="row"><button class="ghost" id="btn-switch" hidden>사람 바꾸기</button><button class="ghost" id="btn-setup" hidden>근무시간 설정</button></div>
   </div>
   <div id="notice"></div>
   <div id="main"><div class="card"><p class="empty">불러오는 중이에요…</p></div></div>
@@ -228,7 +228,6 @@ input[type=text], input[type=number], input[type=date], select {
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore-compat.js"></script>
-<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-messaging-compat.js"></script>
 <script src="firebase-config.js"></script>
 <script>
 (function () {
@@ -1362,36 +1361,6 @@ input[type=text], input[type=number], input[type=date], select {
     return shell("사람 바꾸기", '<p class="hint">' + now + "공용 기기에서 다른 사람으로 입력할 때 이름을 눌러요. 쓰고 나면 다시 본인 이름으로 바꿔 주세요.</p>" + groups +
       '<div class="row"><button class="ghost" data-swnew="1">＋ 목록에 없는 새 사람으로 가입</button></div>');
   }
-  // ---------- 식사 입력 알림(푸시) ----------
-  // 알림은 GitHub의 예약 실행(scripts/remind.js)이 보내요. 이 기기의 알림 주소(토큰)를 push/<기기> 에 저장해 둡니다.
-  function vapid() { return (window.FIREBASE_CONFIG || {}).vapidKey || ""; }
-  function pushCapable() { return "Notification" in window && "serviceWorker" in navigator && "PushManager" in window && window.firebase && typeof firebase.messaging === "function"; }
-  async function pushSync() {
-    var reg = await navigator.serviceWorker.ready;
-    var token = await firebase.messaging().getToken({ vapidKey: vapid(), serviceWorkerRegistration: reg });
-    if (!token) throw new Error("no token");
-    await db.doc("push/" + authUid).set({ token: token, mid: S.uid, at: Date.now() });
-    S.pushOn = true; try { localStorage.removeItem("pushOff"); } catch (e) {}
-  }
-  async function pushToggle() {
-    if (S.pushOn) {
-      try { await db.doc("push/" + authUid).delete(); } catch (e) {}
-      try { await firebase.messaging().deleteToken(); } catch (e2) {}
-      S.pushOn = false; try { localStorage.setItem("pushOff", "1"); } catch (e3) {}
-      renderHeader(); toast("알림을 껐어요"); return;
-    }
-    if (!pushCapable()) { toast("아이폰은 ‘홈 화면에 추가’한 앱에서만 알림을 받을 수 있어요"); return; }
-    try {
-      var perm = Notification.permission === "granted" ? "granted" : await Notification.requestPermission();
-      if (perm !== "granted") { toast("알림이 막혀 있어요. 휴대폰 설정에서 이 앱의 알림을 허용해 주세요"); return; }
-      await pushSync(); renderHeader(); toast("알림을 켰어요");
-    } catch (e) { toast("알림을 켜지 못했어요. 잠시 후 다시 눌러 주세요"); }
-  }
-  function pushAuto() {   // 이미 허용한 기기는 열 때마다 알림 주소를 새로 맞춰요(사람을 바꿨을 때도 따라가요)
-    if (!vapid() || !pushCapable() || Notification.permission !== "granted") return;
-    try { if (localStorage.getItem("pushOff") === "1") return; } catch (e) {}
-    pushSync().then(function () { renderHeader(); }).catch(function () {});
-  }
   // 처음 들어왔을 때: 이미 가입한 사람 / 새로 가입하는 사람 고르기
   function chooseHTML() {
     var pk = S.pick || (S.pick = { step: "home" });
@@ -1495,7 +1464,6 @@ input[type=text], input[type=number], input[type=date], select {
     var P = me();
     $("#who").textContent = P ? P.dept + " · " + P.name : "";
     $("#btn-setup").hidden = !(P && S.view === "app" && S.tab === "cal");
-    var bp = $("#btn-push"); bp.hidden = !(S.mode === "cloud" && S.view === "app" && S.tab === "cal" && vapid()); bp.textContent = S.pushOn ? "🔔 알림 켜짐" : "🔔 알림 받기";
     $("#btn-switch").hidden = !(S.mode === "cloud" && S.view === "app" && S.tab === "cal");
     $("#tabs").hidden = S.view !== "app";
     Array.prototype.forEach.call(document.querySelectorAll("#tabs button"), function (b) {
@@ -1524,7 +1492,6 @@ input[type=text], input[type=number], input[type=date], select {
     if (ds.date) { if (S.view === "app") openDay(ds.date); return; }
     if (ds.tab) { S.tab = ds.tab; S.viewUid = null; S.proxy = false; S.ptOpen = false; renderMain(); window.scrollTo(0, 0); return; }
     if (ds.person) { S.viewUid = ds.person; S.proxy = false; renderMain(); window.scrollTo(0, 0); return; }
-    if (t.id === "btn-push") { pushToggle(); return; }
     if (ds.pick) { S.pick = { step: ds.pick === "old" ? "dept" : "home" }; if (ds.pick === "new") { S.view = "setup"; } renderMain(); return; }
     if (ds.pickdept) { S.pick = { step: "name", dept: ds.pickdept }; renderMain(); return; }
     if (ds.pickuid) { S.pick = { step: "confirm", uid: ds.pickuid, dept: (S.members[ds.pickuid] || {}).dept }; renderMain(); return; }
@@ -1703,7 +1670,6 @@ input[type=text], input[type=number], input[type=date], select {
       if (first) {
         first = false; var go = false; try { go = sessionStorage.getItem("goSetup") === "1"; sessionStorage.removeItem("goSetup"); } catch (e5) {}
         S.view = me() ? "app" : (go ? "setup" : "choose"); S.pick = { step: "home" }; render();
-        if (me()) pushAuto();
       } else softRender();
       if (!S.autoMerged && dupGroups().length) { S.autoMerged = true; mergeDups(); }
     }, onErr);
